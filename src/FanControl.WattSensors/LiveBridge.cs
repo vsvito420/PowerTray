@@ -45,7 +45,10 @@ namespace FanControl.WattSensors
 
         static object P(object o, string name) { return o.GetType().GetProperty(name).GetValue(o, null); }
 
-        public void Tick()
+        public void Tick() { Tick(null); }
+
+        /// <param name="extra">optional: weiteres JSON-Feld (z. B. "\"pt\":{...}"), wird ans Wurzelobjekt angehängt</param>
+        public void Tick(Func<string> extra)
         {
             if (computer == null || (DateTime.UtcNow - last).TotalSeconds < 2) return;
             last = DateTime.UtcNow;
@@ -66,7 +69,10 @@ namespace FanControl.WattSensors
                     foreach (object sub in (IEnumerable)P(hw, "SubHardware")) AppendSensors(sb, sub, ref first);
                     sb.Append("]}");
                 }
-                sb.Append("]}");
+                sb.Append("]");
+                string ex = extra != null ? extra() : null;
+                if (!string.IsNullOrEmpty(ex)) sb.Append(',').Append(ex);
+                sb.Append('}');
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));
                 if (File.Exists(path)) File.Delete(path);

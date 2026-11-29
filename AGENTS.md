@@ -142,6 +142,19 @@ Vor jedem Test den Nutzer fragen (laut, CPU-Last). Ab 90 °C bricht jedes Werkze
 - Auswertung: Bringt mehr Drehzahl kaum weniger °C, die Kurve dort flacher machen (leiser). Wird es zu heiß, die Punkte
   in `Make-FanProfiles.ps1` für die betroffene Rolle anheben und neu erzeugen. Erkenntnis aus dem Referenz-PC: bei CPU-Last
   ist Gehäuse-Luftstrom mindestens so wichtig wie der CPU-Lüfter.
+- `tools\Measure-Noise.ps1 -Mic <Name>`: setzt jede Lüftergruppe nacheinander auf 40/60/80/100 % und misst den Pegel übers
+  Mikrofon (`tools\Record-Mic.ps1`, Median über 100-ms-Blöcke, robust gegen kurze Geräusche) → `%ProgramData%\PowerTray\laerm.csv`.
+  Ca. 12 min, laut. Vorher in den Windows-Soundeinstellungen beim Mikrofon die **Audioverbesserungen ausschalten**
+  (Rauschunterdrückung filtert gleichmäßiges Lüfterrauschen sonst komplett weg); `Record-Mic.ps1` fordert zusätzlich den Raw-Modus an.
+- `tools\Log-Session.ps1`: protokolliert während eines Spiels alle 2 s CPU/Board/Lüfter und das aktive Profil → CSV.
+  GPU-Werte: AMD Adrenalin schreibt sein Leistungsprotokoll (Strg+Umschalt+L) **erst beim Stoppen** und ignoriert simulierte
+  Tasten. Live-Trick: einen freien Lüfteranschluss mit einer Kurve `0,0 → 100,100` auf den GPU-Hotspot legen; dessen
+  Steuerwert in `live.json` ist dann die Temperatur.
+- Referenz-PC (GTA V Ultra): Bodenlüfter (Filter + Blech nah am Boden) waren bei gleicher Drehzahl ~6 dB lauter als Seite/Oben
+  → unten deckeln, Seite/Oben/Hinten arbeiten lassen. CPU-Dauerwärme auf die Abluft hinten legen, nicht auf die Zuluft.
+  GPU-Lüfter nie auf 0 %: Zero-RPM erzeugt bei RDNA3 kurze 100-%-Stöße.
+- Hinweis: Ist Windows **Smart App Control** aktiv, werden selbst kompilierte Programme blockiert. Die Messwerkzeuge sind
+  deshalb reines PowerShell (WinRT für das Mikrofon).
 
 ### 6c. Automatik
 

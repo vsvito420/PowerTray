@@ -5,11 +5,12 @@
 
   Jede Lüftergruppe bekommt eine Mix-Kurve (Maximum) aus den Quellen, die für ihre Rolle zählen:
     CPU-Kühler / AIO-Radiator : CPU-Watt + CPU-Notfall
-    GPU-Lüfter                : GPU-Watt + GPU-Hotspot
-    Zuluft unten              : GPU-Watt + Gehäuseluft + GPU-Notfall          (bläst auf die Grafikkarte)
-    Zuluft vorne/seite/oben   : CPU-Watt + GPU-Watt + Gehäuseluft + Notfälle
-    Abluft hinten             : CPU-Watt + Gehäuseluft + CPU-Notfall          (direkt hinter dem CPU-Kühler)
-    Abluft oben/sonst         : CPU-Watt + Gesamt-Watt + Gehäuseluft + Notfälle
+    GPU-Lüfter                : GPU-Watt (nie 0 %) + GPU-Hotspot (langsam)
+    Zuluft unten              : GPU-Watt (gedeckelt) + Gehäuseluft + GPU-Dauer + GPU-Notfall   (bläst auf die Grafikkarte)
+    Zuluft vorne/seite/oben   : CPU-Watt + GPU-Watt + Gehäuseluft + GPU-Dauer + Notfälle
+    Abluft hinten             : CPU-Watt + Gehäuseluft + CPU-Dauer (stark) + CPU-Notfall        (direkt hinter dem CPU-Kühler)
+    Abluft oben/sonst         : CPU-Watt + Gesamt-Watt + Gehäuseluft + CPU-Dauer (schwach) + GPU-Dauer + Notfälle
+  "Dauer" = Temperaturkurve mit 20 s Reaktionszeit hoch / 45 s runter: reagiert auf anhaltende Wärme, nicht auf Spitzen.
   Überdruck: Abluftkurven liegen -Pressure Prozentpunkte unter den Zuluftkurven.
   Watt-Achsen werden auf CpuMaxWatt/GpuMaxWatt aus FanControl.WattSensors.ini skaliert (Referenz 250 W / 400 W).
 
@@ -83,22 +84,40 @@ if (-not $groups) {   # Kurzform: Position=NickName|Anzahl
 if (-not $groups) { throw "Kein Layout in [Gehaeuse] von $Ini." }
 
 # ---- Profile (Referenz: CPU 250 W, GPU 400 W; x-Werte werden skaliert) ----
+# Leistung = auf dem Referenz-PC unter GTA V (Ultra, ~90 W CPU / ~400 W GPU) gemessenes Optimum (siehe AGENTS.md 6b).
+# Zwei Ebenen pro Gruppe, die Mix-Kurve nimmt das Maximum:
+#   schnell: Watt-Kurven (Last) - weiche Rampen, Hysterese gegen Pendeln
+#   langsam: "Dauer"-Kurven auf CPU-Temp / GPU-Hotspot - greifen erst, wenn es 20 s warm bleibt, fallen erst nach 45 s
+# Rear = Abluft hinten (direkt hinter dem CPU-Kühler, übernimmt die CPU-Dauerwärme), GpuBottom = Zuluft unten (oft laut -> gedeckelt)
+# GpuFan beginnt nie bei 0 %: Zero-RPM führt bei RDNA3 zu kurzen 100-%-Stößen, sobald die Karte ~50 °C erreicht.
 $Profiles = [ordered]@{
-    Leise      = @{ CpuFan = '40,25', '80,38', '110,52', '130,62', '160,78', '200,92'; CpuCase = '40,18', '80,24', '110,36', '130,46', '160,58', '200,70'
-                    GpuCase = '100,18', '200,22', '300,32', '380,42', '450,55'; Total = '150,18', '300,24', '450,36', '650,55'; Air = '33,0', '36,30', '40,55', '45,85', '50,100'
-                    CpuHot = '88,0', '93,90', '97,100'; GpuHot = '90,0', '98,70', '105,100'; GpuFan = '140,0', '160,20', '250,26', '330,34', '400,44', '460,56'; GpuFanHot = '85,0', '92,45', '98,75', '104,100'
-                    Up = 2; Down = 8; StepUp = 6; StepDown = 2 }
+    Leise      = @{ CpuFan = '30,20', '50,45', '80,65', '100,78', '130,90', '160,100'; CpuCase = '40,18', '80,24', '110,36', '130,46', '160,58', '200,70'
+                    Rear = '40,20', '80,35', '110,48', '140,60', '180,72'
+                    GpuCase = '100,18', '200,22', '300,32', '380,42', '450,55'; GpuBottom = '100,18', '300,20', '400,24', '480,32'
+                    Total = '150,18', '300,24', '450,36', '650,55'; Air = '33,0', '36,30', '40,55', '45,85', '50,100'
+                    CpuHot = '88,0', '93,90', '97,100'; GpuHot = '90,0', '98,70', '105,100'; GpuFan = '0,28', '250,28', '330,34', '400,44', '460,56'; GpuFanHot = '78,28', '88,42', '94,56', '100,76', '105,100'
+                    CpuDauerH = '80,0', '84,45', '88,65', '92,85', '95,100'; CpuDauerO = '84,0', '88,40', '92,70', '95,90'; GpuDauer = '82,0', '88,40', '94,60', '100,90'
+                    Up = 2; Down = 8; StepUp = 4; StepDown = 2 }
     Ausgewogen = @{ CpuFan = '40,30', '80,45', '110,60', '130,70', '160,85', '200,100'; CpuCase = '40,20', '80,30', '110,45', '130,58', '160,70', '200,82'
-                    GpuCase = '100,20', '200,26', '300,38', '380,50', '450,65'; Total = '150,20', '300,30', '450,45', '650,65'; Air = '32,0', '35,30', '38,55', '42,85', '46,100'
-                    CpuHot = '86,0', '91,90', '95,100'; GpuHot = '88,0', '96,70', '103,100'; GpuFan = '140,0', '160,22', '250,28', '330,38', '400,48', '460,60'; GpuFanHot = '82,0', '90,45', '96,75', '102,100'
-                    Up = 2; Down = 7; StepUp = 8; StepDown = 2 }
-    Leistung   = @{ CpuFan = '40,35', '80,55', '110,72', '130,82', '160,95', '190,100'; CpuCase = '40,25', '80,38', '110,55', '130,68', '160,80', '190,90'
-                    GpuCase = '100,25', '200,32', '300,46', '380,60', '450,75'; Total = '150,25', '300,36', '450,55', '650,78'; Air = '32,0', '34,35', '37,60', '40,85', '44,100'
-                    CpuHot = '84,0', '89,90', '93,100'; GpuHot = '88,0', '95,75', '100,100'; GpuFan = '130,0', '150,25', '250,32', '330,42', '400,52', '450,62'; GpuFanHot = '80,0', '88,50', '94,75', '100,100'
-                    Up = 1; Down = 7; StepUp = 10; StepDown = 2 }
+                    Rear = '40,22', '80,42', '110,56', '130,66', '170,80'
+                    GpuCase = '100,20', '200,26', '300,38', '380,50', '450,65'; GpuBottom = '100,20', '300,22', '400,28', '480,36'
+                    Total = '150,20', '300,30', '450,45', '650,65'; Air = '32,0', '35,30', '38,55', '42,85', '46,100'
+                    CpuHot = '86,0', '91,90', '95,100'; GpuHot = '88,0', '96,70', '103,100'; GpuFan = '0,30', '250,30', '330,38', '400,48', '460,60'; GpuFanHot = '76,30', '84,44', '90,56', '96,74', '102,100'
+                    CpuDauerH = '78,0', '82,50', '86,66', '90,82', '94,100'; CpuDauerO = '82,0', '86,40', '90,62', '94,85'; GpuDauer = '80,0', '85,38', '91,58', '97,80', '102,100'
+                    Up = 2; Down = 8; StepUp = 4; StepDown = 2 }
+    Leistung   = @{ CpuFan = '30,25', '50,60', '70,85', '85,100', '130,100'; CpuCase = '40,20', '80,40', '110,55', '140,65'
+                    Rear = '40,25', '80,50', '100,62', '120,72', '160,85'
+                    GpuCase = '100,22', '250,35', '350,50', '420,58', '480,68'; GpuBottom = '100,20', '300,22', '400,28', '480,38'
+                    Total = '150,22', '300,35', '450,48', '600,60'; Air = '35,20', '38,35', '41,60', '45,90'
+                    CpuHot = '88,0', '92,90', '95,100'; GpuHot = '88,0', '95,75', '100,100'; GpuFan = '0,30', '250,32', '330,40', '400,50', '460,62'; GpuFanHot = '75,30', '82,45', '88,55', '94,70', '100,90'
+                    CpuDauerH = '76,0', '80,55', '84,70', '88,85', '92,100'; CpuDauerO = '80,0', '84,40', '88,60', '92,85'; GpuDauer = '78,0', '82,35', '88,55', '94,75', '100,95'
+                    Up = 2; Down = 8; StepUp = 4; StepDown = 2 }
     Turbo      = @{ CpuFan = '40,45', '80,70', '110,88', '130,100'; CpuCase = '40,35', '80,55', '110,75', '130,88', '160,100'
-                    GpuCase = '100,30', '200,48', '300,70', '380,90', '420,100'; Total = '150,30', '300,50', '450,75', '600,100'; Air = '30,0', '33,45', '36,75', '40,100'
-                    CpuHot = '80,0', '86,90', '90,100'; GpuHot = '80,0', '90,80', '96,100'; GpuFan = '100,30', '200,45', '300,62', '380,82', '430,100'; GpuFanHot = '60,0', '70,60', '80,90', '88,100'
+                    Rear = '40,35', '80,60', '110,80', '140,100'
+                    GpuCase = '100,30', '200,48', '300,70', '380,90', '420,100'; GpuBottom = '100,25', '300,40', '400,60', '450,80'
+                    Total = '150,30', '300,50', '450,75', '600,100'; Air = '30,0', '33,45', '36,75', '40,100'
+                    CpuHot = '80,0', '86,90', '90,100'; GpuHot = '80,0', '90,80', '96,100'; GpuFan = '0,30', '200,45', '300,62', '380,82', '430,100'; GpuFanHot = '60,30', '70,60', '80,90', '88,100'
+                    CpuDauerH = '72,0', '76,60', '82,85', '86,100'; CpuDauerO = '76,0', '80,50', '86,80', '90,100'; GpuDauer = '72,0', '78,50', '86,80', '92,100'
                     Up = 1; Down = 4; StepUp = 15; StepDown = 4 }
 }
 
@@ -115,14 +134,16 @@ function Lower($points, $by) { $points | ForEach-Object { $x, $y = $_ -split ','
 function Sources($grp) {
     $h = @(); if ($S.CpuTemp) { $h += 'CPU Notfall' }; $gh = @(); if ($S.GpuHot) { $gh += 'GPU Notfall' }
     $air = if ($S.CaseAir) { @(if ($grp.Intake) { 'Gehaeuseluft (Zuluft)' } else { 'Gehaeuseluft (Abluft)' }) } else { @() }
+    $gd = @(); if ($S.GpuHot) { $gd += 'GPU Dauer' }
     if ($grp.Pos -eq 'CPU' -or $grp.Radiator) { return @('CPU Watt') + $h }
     if ($grp.Pos -eq 'GPU') { return @('GPU-Luefter Watt') + $(if ($S.GpuHot) { 'GPU-Luefter Hotspot' }) }
     if ($grp.Intake) {
-        if ($grp.Pos -eq 'Unten') { return @('GPU Watt (Zuluft)') + $air + $gh }
-        return @('CPU Watt (Zuluft)', 'GPU Watt (Zuluft)') + $air + $h + $gh
+        if ($grp.Pos -eq 'Unten') { return @('GPU Watt (Unten)') + $air + $gd + $gh }
+        # Zuluft reagiert nicht auf CPU-Dauerwärme: kostet viel Lärm, bringt der CPU wenig (Messung Referenz-PC)
+        return @('CPU Watt (Zuluft)', 'GPU Watt (Zuluft)') + $air + $gd + $h + $gh
     }
-    if ($grp.Pos -eq 'Hinten') { return @('CPU Watt (Abluft)') + $air + $h }
-    return @('CPU Watt (Abluft)', 'Gesamt Watt (Abluft)') + $air + $h + $gh
+    if ($grp.Pos -eq 'Hinten') { return @('CPU Watt (Hinten)') + $air + $(if ($S.CpuTemp) { 'CPU Dauer (Hinten)' }) + $h }
+    return @('CPU Watt (Abluft)', 'Gesamt Watt (Abluft)') + $air + $(if ($S.CpuTemp) { 'CPU Dauer (Oben)' }) + $gd + $h + $gh
 }
 function MixName($grp) {
     $n = @{ CPU = 'CPU-Kuehler'; GPU = 'GPU-Luefter' }[$grp.Pos]
@@ -150,13 +171,23 @@ foreach ($pn in $Profiles.Keys) {
         (Graph 'CPU Watt'              $S.CpuW   (Scale $p.CpuFan $kc) 0 400 $u $d 5 15)
         (Graph 'CPU Watt (Zuluft)'     $S.CpuW   (Scale $p.CpuCase $kc) 0 400 $u $d 5 15)
         (Graph 'CPU Watt (Abluft)'     $S.CpuW   (Lower (Scale $p.CpuCase $kc) $Pressure) 0 400 $u $d 5 15)
+        (Graph 'CPU Watt (Hinten)'     $S.CpuW   (Scale $p.Rear $kc) 0 400 $u $d 5 15)
         (Graph 'GPU Watt (Zuluft)'     $S.GpuW   (Scale $p.GpuCase $kg) 0 700 $u $d 5 25)
+        (Graph 'GPU Watt (Unten)'      $S.GpuW   (Scale $p.GpuBottom $kg) 0 700 $u $d 5 25)
         (Graph 'Gesamt Watt (Abluft)'  $S.TotalW (Lower (Scale $p.Total $kt) $Pressure) 0 1000 $u $d 8 20)
         (Graph 'GPU-Luefter Watt'      $S.GpuW   (Scale $p.GpuFan $kg) 0 700 $u $d 5 30)
     )
-    if ($S.CaseAir) { $curves += (Graph 'Gehaeuseluft (Zuluft)' $S.CaseAir $p.Air 20 60 3 15 1 2); $curves += (Graph 'Gehaeuseluft (Abluft)' $S.CaseAir (Lower $p.Air $Pressure) 20 60 3 15 1 2) }
-    if ($S.CpuTemp) { $curves += (Graph 'CPU Notfall' $S.CpuTemp $p.CpuHot 20 120 1 $d 2 4) }
-    if ($S.GpuHot) { $curves += (Graph 'GPU Notfall' $S.GpuHot $p.GpuHot 20 120 1 $d 2 4); $curves += (Graph 'GPU-Luefter Hotspot' $S.GpuHot $p.GpuFanHot 20 120 1 $d 2 4) }
+    if ($S.CaseAir) { $curves += (Graph 'Gehaeuseluft (Zuluft)' $S.CaseAir $p.Air 20 60 5 20 1 2); $curves += (Graph 'Gehaeuseluft (Abluft)' $S.CaseAir (Lower $p.Air $Pressure) 20 60 5 20 1 2) }
+    if ($S.CpuTemp) {
+        $curves += (Graph 'CPU Notfall' $S.CpuTemp $p.CpuHot 20 120 1 $d 2 4)
+        $curves += (Graph 'CPU Dauer (Hinten)' $S.CpuTemp $p.CpuDauerH 20 120 20 45 2 4)
+        $curves += (Graph 'CPU Dauer (Oben)' $S.CpuTemp $p.CpuDauerO 20 120 20 45 2 4)
+    }
+    if ($S.GpuHot) {
+        $curves += (Graph 'GPU Notfall' $S.GpuHot $p.GpuHot 20 120 1 $d 2 4)
+        $curves += (Graph 'GPU Dauer' $S.GpuHot $p.GpuDauer 20 120 20 45 2 4)
+        $curves += (Graph 'GPU-Luefter Hotspot' $S.GpuHot $p.GpuFanHot 20 120 10 30 2 4)
+    }
     $mixes = @{}
     foreach ($grp in $groups) { $mixes[(MixName $grp)] = @(Sources $grp | Where-Object { $_ }) }
     foreach ($m in $mixes.Keys) { $curves += (Mix $m $mixes[$m]) }
@@ -166,7 +197,8 @@ foreach ($pn in $Profiles.Keys) {
         if ($grp) {
             $c.Enable = $true; $c.ManualControl = $false
             $c.SelectedFanCurve = [ordered]@{ Name = (MixName $grp) }
-            $c.SelectedCommandStepUp = $p.StepUp; $c.SelectedCommandStepDown = $p.StepDown
+            $c.SelectedCommandStepUp = if ($grp.Pos -eq 'CPU' -or $grp.Radiator) { [Math]::Max(8, $p.StepUp) } else { $p.StepUp }   # CPU-Kühler darf schneller hoch
+            $c.SelectedCommandStepDown = $p.StepDown
         }
     }
     $out = Join-Path $cfgDir "$pn.json"

@@ -84,7 +84,30 @@ namespace FanControl.WattSensors
                 gpuPct.Current = gpuBoard.Current.HasValue ? (float?)Math.Min(150f, gpuBoard.Current.Value / gpuMax * 100f) : null;
             }
             sysTotal.Current = (cpuPkg.Current.HasValue && gpuBoard.Current.HasValue) ? (float?)(cpuPkg.Current.Value + gpuBoard.Current.Value) : null;
-            if (bridge != null) bridge.Tick();
+            if (bridge != null) bridge.Tick(PluginJson);
+        }
+
+        // Zusatzfeld für live.json: die eigenen Watt-Werte (geglättet, wie FanControl sie sieht) plus GPU-Temperaturen/-Lüfter.
+        // Damit können Dashboards (PowerTray, tools\Dashboard) auch die GPU-Seite der Kurven anzeigen.
+        string PluginJson()
+        {
+            var sb = new System.Text.StringBuilder("\"pt\":{");
+            bool first = true;
+            Action<string, float?> add = (k, v) =>
+            {
+                if (!v.HasValue) return;
+                if (!first) sb.Append(',');
+                first = false;
+                sb.Append('"').Append(k).Append("\":").Append(v.Value.ToString("0.#", CultureInfo.InvariantCulture));
+            };
+            add("cpuW", cpuPkg.Current); add("gpuW", gpuBoard.Current); add("totW", sysTotal.Current);
+            if (gpu != null && gpu.Ok)
+            {
+                add("gpuEdge", gpu.EdgeTemp()); add("gpuHot", gpu.HotspotTemp()); add("gpuMem", gpu.MemTemp());
+                add("gpuFanRpm", gpu.FanRpm()); add("gpuFanPct", gpu.FanPct()); add("gpuLoad", gpu.Load());
+            }
+            add("cpuMaxW", cpuMax); add("gpuMaxW", gpuMax);
+            return sb.Append('}').ToString();
         }
 
         static void Smooth(WattSensor s, float? raw, float a)
