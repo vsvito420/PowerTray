@@ -8,6 +8,7 @@
 #>
 param(
     [string]$Monitor = '',               # Nummer (1-basiert, Windows-Reihenfolge); leer = Zweitmonitor automatisch
+    [string]$MonitorHw = 'AUS',          # mit GlazeWM: Hardware-ID-Anfang des Zielmonitors (AUS = ASUS VG279Q1A)
     [int]$Port = 8777,
     [switch]$NoWindow
 )
@@ -42,3 +43,21 @@ if (-not $edge) { Start-Process "http://127.0.0.1:$Port"; return }
 $profileDir = Join-Path $env:LOCALAPPDATA 'PowerTray\DashboardEdge'
 New-Item -ItemType Directory -Force $profileDir | Out-Null
 Start-Process $edge -ArgumentList @("--app=http://127.0.0.1:$Port", "--user-data-dir=`"$profileDir`"", "--window-position=$($wa.X),$($wa.Y)", "--window-size=$($wa.Width),$($wa.Height)", '--no-first-run', '--disable-features=Translate')
+
+# ---- GlazeWM: Tiling-WM überschreibt Position/Größe -> Fenster gezielt auf den Monitor schieben und maximieren ----
+$glaze = 'C:\Program Files\glzr.io\GlazeWM\cli\glazewm.exe'
+if ((Test-Path $glaze) -and (Get-Process glazewm -ErrorAction SilentlyContinue)) {
+    $win = $null
+    for ($i = 0; $i -lt 40 -and -not $win; $i++) {
+        Start-Sleep -Milliseconds 250
+        $win = ((& $glaze query windows | ConvertFrom-Json).data.windows | Where-Object { $_.processName -eq 'msedge' -and $_.title -match 'PowerTray Live' } | Select-Object -First 1)
+    }
+    $mons = (& $glaze query monitors | ConvertFrom-Json).data.monitors
+    $mon = $mons | Where-Object { $_.hardwareId -like "$MonitorHw*" } | Select-Object -First 1
+    if (-not $mon) { $mon = $mons | Where-Object { $_.x -ne 0 -or $_.y -ne 0 } | Select-Object -First 1 }
+    $ws = $mon.children | Where-Object { $_.isDisplayed } | Select-Object -First 1
+    if ($win -and $ws) {
+        & $glaze command --id $win.id move --workspace $ws.name | Out-Null
+        & $glaze command --id $win.id set-fullscreen --maximized | Out-Null
+    }
+}

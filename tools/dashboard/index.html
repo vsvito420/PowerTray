@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PowerTray Live</title>
 <style>
-/* Layout: Statuswand ohne Scrollen - drei Spalten CPU | Grafikkarte | Gehäuse, je: Kennzahlen, Temperatur-Verlauf,
-   Lüfter-Verlauf, Regel-Zeilen. Farbe = Bereich (Blau/Orange/Türkis, deutan-geprüft), Linienart = welches Element. */
+/* Layout: Statuswand ohne Scrollen. Breit: drei Spalten CPU | Grafikkarte | Gehäuse.
+   Schmal (gekacheltes Fenster): drei Zeilen, darin Temperatur und Lüfter nebeneinander.
+   Farbe = Bereich (Blau/Orange/Türkis, auf Deuteranopie geprüft), Linienart = welches Element. */
 :root {
   --bg: #eef1f3; --panel: #fbfcfc; --ink: #10151a; --muted: #56606a; --faint: #8b939b; --line: #dde2e6; --axis: #c3c9ce;
   --cpu: #2a78d6; --gpu: #eb6834; --case: #1baf7a;
-  --cpu-soft: #dbe8f8; --gpu-soft: #fbe3d8; --case-soft: #d6f0e6;
   --warn: #b25e00; --hot: #c0392b;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
   --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -19,63 +19,74 @@
 @media (prefers-color-scheme: dark) { :root {
   --bg: #0d1013; --panel: #161a1e; --ink: #e9edf0; --muted: #9ba4ad; --faint: #6b747d; --line: #242a30; --axis: #343b42;
   --cpu: #3987e5; --gpu: #d95926; --case: #199e70;
-  --cpu-soft: #172a40; --gpu-soft: #3a2116; --case-soft: #12302a;
   --warn: #f0a63a; --hot: #ff6b5e;
   color-scheme: dark } }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--ink); font: 14px/1.35 var(--sans); }
-.app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; padding: 12px 14px 10px; }
-.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; padding: 10px 12px 8px; }
 
-header { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.profile { display: inline-flex; align-items: center; gap: 10px; font: 600 1.35rem var(--display); }
-.profile i { width: 12px; height: 12px; border-radius: 50%; background: var(--faint); }
+header { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.profile { display: inline-flex; align-items: center; gap: 8px; font: 600 1.25rem var(--display); white-space: nowrap; }
+.profile i { width: 11px; height: 11px; border-radius: 50%; background: var(--faint); }
 .hint { color: var(--muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .spacer { flex: 1; }
-.meta { color: var(--muted); font-size: 0.85rem; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.meta { color: var(--muted); font-size: 0.82rem; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .fresh { width: 8px; height: 8px; border-radius: 50%; background: var(--case); }
 .fresh.stale { background: var(--hot); }
-.clock { font: 500 1.15rem var(--mono); color: var(--muted); }
+.clock { font: 500 1.1rem var(--mono); color: var(--muted); }
 
-main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-height: 0; }
-.panel { --hue: var(--cpu); --soft: var(--cpu-soft); background: var(--panel); border: 1px solid var(--line); border-top: 4px solid var(--hue); border-radius: 10px;
-  padding: 10px 14px 12px; display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; min-width: 0; min-height: 0; }
-.panel.gpu { --hue: var(--gpu); --soft: var(--gpu-soft); }
-.panel.case { --hue: var(--case); --soft: var(--case-soft); }
+main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-height: 0; }
+.panel { --hue: var(--cpu); background: var(--panel); border: 1px solid var(--line); border-top: 4px solid var(--hue); border-radius: 10px;
+  padding: 8px 12px 10px; display: grid; gap: 6px; min-width: 0; min-height: 0; overflow: hidden;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "head" "temp" "fan" "rows"; }
+.panel.gpu { --hue: var(--gpu); } .panel.case { --hue: var(--case); }
 
-.head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 16px; align-items: end; }
-.head h2 { grid-column: 1 / -1; margin: 0; font: 600 0.82rem var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-.big { font: 600 clamp(2rem, 5.2vh, 3.4rem)/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.big small { font-size: 0.45em; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.head { grid-area: head; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+.head h2 { flex-basis: 100%; margin: 0; font: 600 0.78rem var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.big { font: 600 clamp(1.8rem, 4.6vh, 3.2rem)/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.big small { font-size: 0.45em; font-weight: 500; color: var(--muted); margin-left: 3px; }
 .big.warn { color: var(--warn); } .big.hot { color: var(--hot); }
 .big .flag { font-size: 0.42em; vertical-align: super; margin-left: 4px; }
-.stats { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: flex-end; font-size: 0.85rem; color: var(--muted); }
+.stats { flex: 1; display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: flex-end; font-size: 0.82rem; color: var(--muted); }
+.stats span { white-space: nowrap; }
 .stats b { font-family: var(--mono); font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 
-.chart { position: relative; min-height: 0; }
-.chart .ttl { position: absolute; left: 34px; top: 0; font-size: 0.75rem; color: var(--muted); }
-.chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.chart { position: relative; min-height: 70px; overflow: hidden; }
+.chart.temp { grid-area: temp; } .chart.fanc { grid-area: fan; }
+.chart svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 svg text { font: 11px var(--sans); fill: var(--faint); }
 svg text.lab { font-weight: 600; fill: var(--ink); }
+svg text.ttl { font-size: 11px; fill: var(--muted); letter-spacing: 0.02em; }
 
-.fans { display: grid; gap: 6px; }
-.fan { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: baseline; }
-.fan .nm { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.fans { grid-area: rows; display: grid; gap: 4px; min-width: 0; }
+.fan { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; align-items: center; min-width: 0; }
+.fan .nm { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; white-space: nowrap; }
 .fan .nm small { font-weight: 400; color: var(--muted); }
-.fan .val { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.fan .val span { color: var(--muted); font-size: 0.82rem; margin-left: 6px; }
-.fan .why { grid-column: 1 / -1; font-size: 0.8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fan .val { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fan .val span { color: var(--muted); font-size: 0.8rem; margin-left: 6px; }
+.fan svg.bar { grid-column: 1 / -1; width: 100%; height: 14px; display: block; }
+.fan .why { grid-column: 1 / -1; font-size: 0.78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fan .why b { color: var(--ink); font-weight: 600; }
-.fan svg.bar { grid-column: 1 / -1; width: 100%; height: 16px; display: block; }
 
-footer { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); font-size: 0.78rem; align-items: center; }
+footer { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--muted); font-size: 0.76rem; align-items: center; }
 footer span { display: inline-flex; align-items: center; gap: 6px; }
 .tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--axis); border-radius: 8px; padding: 7px 10px; font-size: 0.8rem;
-  box-shadow: 0 6px 20px rgba(0,0,0,0.2); z-index: 5; min-width: 170px; }
+  box-shadow: 0 6px 20px rgba(0,0,0,0.2); z-index: 5; min-width: 160px; }
 .tip div { display: flex; justify-content: space-between; gap: 14px; }
 .tip b { font-family: var(--mono); font-weight: 500; }
-@media (max-width: 980px) { html, body { overflow: auto; } main { grid-template-columns: minmax(0, 1fr); } .panel { grid-template-rows: auto 180px 180px auto; } }
+
+/* Schmal: drei Zeilen, Temperatur | Lüfter nebeneinander, Lüfterzeilen kompakt */
+@media (max-width: 1150px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+  .panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "head head" "temp fan" "rows rows"; }
+  .head h2 { flex-basis: auto; align-self: center; }
+  .big { font-size: clamp(1.5rem, 3.6vh, 2.2rem); }
+  .fans { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 14px; }
+  .fan .why { display: none; }
+  footer span.long { display: none; }
+}
+@media (max-height: 560px) { html, body { overflow: auto; } .app { height: auto; } main { grid-template-rows: none; } .panel { min-height: 300px; } }
 </style>
 </head>
 <body>
@@ -89,32 +100,34 @@ footer span { display: inline-flex; align-items: center; gap: 6px; }
   </header>
   <main id="main"></main>
   <footer>
-    <span>Verlauf: letzte 10 min</span>
     <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--ink)" stroke-width="2.5"/></svg>erstes Element</span>
     <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 4"/></svg>zweites Element</span>
-    <span><svg width="44" height="14"><rect x="0" y="4" width="44" height="6" rx="3" fill="var(--line)"/><rect x="0" y="4" width="26" height="6" rx="3" fill="var(--faint)"/><line x1="34" y1="1" x2="34" y2="13" stroke="var(--ink)" stroke-width="2"/><line x1="14" y1="3" x2="14" y2="11" stroke="var(--faint)" stroke-width="1.5"/></svg>Balken = Lüfter jetzt · Striche = was jede Regel will · dicker Strich = gewinnt</span>
-    <span>Der Lüfter folgt der stärksten Regel, mit weicher Rampe.</span>
+    <span><svg width="40" height="14"><rect x="0" y="4" width="40" height="6" rx="3" fill="var(--line)"/><rect x="0" y="4" width="24" height="6" rx="3" fill="var(--faint)"/><line x1="31" y1="0" x2="31" y2="14" stroke="var(--ink)" stroke-width="2.5"/><line x1="12" y1="2" x2="12" y2="12" stroke="var(--faint)" stroke-width="1.5"/></svg>Balken = Lüfter jetzt · Striche = Wunsch jeder Regel · dicker Strich = gewinnt</span>
+    <span class="long">Temperaturen über 10 s geglättet, Rohwerte blass dahinter.</span>
   </footer>
 </div>
 <div class="tip" id="tip" hidden></div>
 <script>
 'use strict';
-const HIST_LEN = 300;
+const SPAN = 600000; // 10 min
 const PANELS = [
-  { id: 'cpu', cls: '', title: 'CPU', big: 'cpuT', warn: 85, hot: 90,
-    stats: (t) => [['Leistung', fmt(t.cpuW) + ' W'], ['heißester Kern', fmt(t.cpuMax) + ' °C'], ['Spannungswandler', fmt(t.vrmT) + ' °C']],
-    temps: [{ key: 'cpuT', name: 'CPU' }, { key: 'vrmT', name: 'Spannungsw.' }], limit: { v: 88, name: 'Notfall' }, fans: ['CPU', 'Hinten'] },
-  { id: 'gpu', cls: 'gpu', title: 'Grafikkarte · Hotspot', big: 'gpuHot', warn: 90, hot: 100,
-    stats: (t) => [['Leistung', fmt(t.gpuW) + ' W'], ['Edge', fmt(t.gpuEdge) + ' °C'], ['VRAM', fmt(t.gpuMem) + ' °C'], ['Last', fmt(t.gpuLoad) + ' %']],
-    temps: [{ key: 'gpuHot', name: 'Hotspot' }, { key: 'gpuEdge', name: 'Edge' }], limit: { v: 88, name: 'Notfall' }, fans: ['GPU', 'Unten'] },
-  { id: 'case', cls: 'case', title: 'Gehäuseluft', big: 'caseT', warn: 40, hot: 45, dec: 1,
+  { id: 'cpu', cls: '', title: 'CPU', big: 'cpuT', warn: 85, hot: 90, range: [30, 100], ticks: [40, 60, 80, 100],
+    lines: [{ v: 88, name: 'Notfall ab', hot: true }],
+    stats: (t) => [['', fmt(t.cpuW) + ' W'], ['Kern max', fmt(t.cpuMax) + ' °C'], ['Spannungsw.', fmt(t.vrmT) + ' °C']],
+    temps: [{ key: 'cpuT', name: 'CPU' }, { key: 'vrmT', name: 'Spannungsw.' }], fans: ['CPU', 'Hinten'] },
+  { id: 'gpu', cls: 'gpu', title: 'Grafikkarte · Hotspot', big: 'gpuHot', warn: 90, hot: 100, range: [30, 110], ticks: [40, 60, 80, 100],
+    lines: [{ v: 78, name: 'Dauerstufe ab', hot: false }, { v: 88, name: 'Notfall ab', hot: true }],
+    stats: (t) => [['', fmt(t.gpuW) + ' W'], ['Edge', fmt(t.gpuEdge) + ' °C'], ['VRAM', fmt(t.gpuMem) + ' °C'], ['Last', fmt(t.gpuLoad) + ' %']],
+    temps: [{ key: 'gpuHot', name: 'Hotspot' }, { key: 'gpuEdge', name: 'Edge' }], fans: ['GPU', 'Unten'] },
+  { id: 'case', cls: 'case', title: 'Gehäuseluft', big: 'caseT', warn: 40, hot: 45, dec: 1, range: [25, 50], ticks: [30, 40, 50],
+    lines: [{ v: 41, name: 'Lüfter ziehen an ab', hot: false }],
     stats: (t) => [['CPU+GPU', fmt(t.cpuW != null && t.gpuW != null ? t.cpuW + t.gpuW : null) + ' W'], ['Chipsatz', fmt(t.chipT) + ' °C']],
-    temps: [{ key: 'caseT', name: 'Gehäuse' }, { key: 'chipT', name: 'Chipsatz' }], limit: null, fans: ['Seite', 'Oben', 'Vorne'] }
+    temps: [{ key: 'caseT', name: 'Gehäuse' }, { key: 'chipT', name: 'Chipsatz' }], fans: ['Seite', 'Oben', 'Vorne'] }
 ];
 const FAN_NAME = { CPU: 'CPU-Kühler', GPU: 'GPU-Lüfter' };
-const KIND_NAME = { cpuw: 'CPU-Watt', gpuw: 'GPU-Watt', totw: 'Gesamt-Watt', luft: 'Gehäuseluft', gpud: 'GPU-Hotspot (Dauer)', cpud: 'CPU-Temp (Dauer)', cput: 'CPU-Temp', not: 'Notfall', flat: 'fest', other: 'Regel' };
+const KIND_NAME = { cpuw: 'CPU-Watt', gpuw: 'GPU-Watt', totw: 'Gesamt-Watt', luft: 'Gehäuseluft', gpud: 'GPU-Hotspot', cpud: 'CPU-Dauer', cput: 'CPU-Temp', not: 'Notfall', flat: 'fest', other: 'Regel' };
 const PROFILE_COLOR = { leise: 'var(--case)', ausgewogen: 'var(--cpu)', leistung: 'var(--gpu)', turbo: 'var(--hot)' };
-const PROFILE_HINT = { leise: 'Leerlauf – alles auf leise', ausgewogen: 'Desktop', leistung: 'Spiel erkannt – Spielprofil', turbo: 'Turbo – volle Kühlung' };
+const PROFILE_HINT = { leise: 'Leerlauf', ausgewogen: 'Desktop', leistung: 'Spielprofil', turbo: 'volle Kühlung' };
 
 const $ = (id) => document.getElementById(id);
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -122,6 +135,7 @@ const fmt = (v, d = 0) => v == null || !isFinite(v) ? '–' : Number(v).toFixed(
 const NS = 'http://www.w3.org/2000/svg';
 function el(tag, a, p) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
 const ruleLabel = (w) => KIND_NAME[w.kind] || w.name.replace(/^T\s+/, '');
+const hueOf = (p) => css(p.cls ? '--' + p.cls : '--cpu');
 const tip = $('tip');
 let STATE = null, HIST = [];
 
@@ -130,86 +144,101 @@ const main = $('main');
 PANELS.forEach((p) => {
   const s = document.createElement('section'); s.className = 'panel ' + p.cls; s.id = 'p-' + p.id;
   s.innerHTML = '<div class="head"><h2>' + p.title + '</h2><div class="big"></div><div class="stats"></div></div>' +
-    '<div class="chart temp"><span class="ttl">Temperatur</span><svg></svg></div>' +
-    '<div class="chart fanc"><span class="ttl">Lüfter</span><svg></svg></div><div class="fans"></div>';
+    '<div class="chart temp"><svg></svg></div><div class="chart fanc"><svg></svg></div><div class="fans"></div>';
   main.appendChild(s);
   s.querySelectorAll('.chart').forEach((c) => {
     c.addEventListener('pointermove', (e) => hover(e, c, p));
     c.addEventListener('pointerleave', () => { tip.hidden = true; const x = c.querySelector('.cross'); if (x) x.setAttribute('opacity', 0); });
   });
 });
-
 function fansOf(p) { return STATE ? p.fans.flatMap((pos) => STATE.groups.filter((g) => g.pos === pos)) : []; }
 
 // ---------- Diagramme ----------
-function frame(box, yMin, yMax, ticks, unit) {
-  const svg = box.querySelector('svg'); const W = Math.max(200, box.clientWidth), H = Math.max(60, box.clientHeight);
+// x = echte Zeit (letzte 10 min, rechts = jetzt, Raster alle 2 min). y = feste Bereiche: gleiche Höhe heißt immer gleiche °C.
+function frame(box, yMin, yMax, ticks, unit, title) {
+  const svg = box.querySelector('svg'); const W = Math.max(120, box.clientWidth), H = Math.max(60, box.clientHeight);
   svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.innerHTML = '';
-  const g = { L: 34, R: 84, T: 16, B: 14, W, H }; g.pw = W - g.L - g.R; g.ph = H - g.T - g.B;
-  g.X = (i) => g.L + i / (HIST_LEN - 1) * g.pw; g.Y = (v) => g.T + g.ph - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin) * g.ph;
-  g.off = HIST_LEN - HIST.length;
-  ticks.forEach((v) => { el('line', { x1: g.L, x2: g.L + g.pw, y1: g.Y(v), y2: g.Y(v), stroke: css('--line'), 'stroke-width': 1 }, svg); el('text', { x: g.L - 6, y: g.Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = v + unit; });
+  const narrow = W < 420;
+  const g = { L: 34, R: narrow ? 62 : 90, T: 16, B: 15, W, H, narrow }; g.pw = W - g.L - g.R; g.ph = H - g.T - g.B;
+  g.now = STATE && STATE.t ? STATE.t : Date.now();
+  g.X = (t) => g.L + (1 - (g.now - t) / SPAN) * g.pw;
+  g.Y = (v) => g.T + g.ph - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin) * g.ph;
+  ticks.forEach((v) => { el('line', { x1: g.L, x2: g.L + g.pw, y1: g.Y(v), y2: g.Y(v), stroke: css('--line'), 'stroke-width': 1 }, svg); el('text', { x: g.L - 5, y: g.Y(v) + 4, 'text-anchor': 'end' }, svg).textContent = v + unit; });
+  const steps = narrow ? [0, 5, 10] : [0, 2, 4, 6, 8, 10];
+  steps.forEach((m) => {
+    const x = g.L + g.pw - m / 10 * g.pw;
+    if (m > 0 && m < 10) el('line', { x1: x, x2: x, y1: g.T, y2: g.T + g.ph, stroke: css('--line'), 'stroke-width': 1, 'stroke-dasharray': '2 4' }, svg);
+    el('text', { x, y: H - 2, 'text-anchor': m === 0 ? 'end' : m === 10 ? 'start' : 'middle' }, svg).textContent = m === 0 ? 'jetzt' : '−' + m + ' min';
+  });
+  el('text', { x: g.L, y: 11, class: 'ttl' }, svg).textContent = title;
   g.svg = svg; box._g = g; return g;
 }
-function series(g, vals, color, dashed, label, valTxt) {
-  let d = ''; vals.forEach((v, i) => { if (v == null) return; d += (d && vals[i - 1] != null ? 'L' : 'M') + g.X(i + g.off).toFixed(1) + ',' + g.Y(v).toFixed(1); });
+// gleitender Mittelwert über n Messpunkte (n = 5 ≈ 10 s) gegen das sekündliche Zappeln der CPU-Temperatur
+function smooth(pts, n) { return pts.map((p, i) => { if (p.v == null) return p; let s = 0, c = 0; for (let k = Math.max(0, i - n + 1); k <= i; k++) if (pts[k].v != null) { s += pts[k].v; c++; } return { t: p.t, v: s / c }; }); }
+function pointsOf(get) { return HIST.map((h) => ({ t: h.t, v: get(h) })); }
+function series(g, pts, color, opt) {
+  opt = opt || {};
+  let d = '', prev = null;
+  pts.forEach((p) => { if (p.v == null || p.t < g.now - SPAN) { prev = null; return; } d += (!prev || p.t - prev.t > 7000 ? 'M' : 'L') + g.X(p.t).toFixed(1) + ',' + g.Y(p.v).toFixed(1); prev = p; });
   if (!d) return;
-  el('path', { d, fill: 'none', stroke: color, 'stroke-width': dashed ? 2 : 2.75, 'stroke-dasharray': dashed ? '6 4' : '', 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, g.svg);
-  const last = vals[vals.length - 1];
-  if (last != null) {
-    const y = g.Y(last);
-    el('circle', { cx: g.X(HIST_LEN - 1), cy: y, r: dashed ? 3 : 4, fill: color, stroke: css('--panel'), 'stroke-width': 2 }, g.svg);
-    g.labels = g.labels || []; g.labels.push({ y, label, valTxt });
+  el('path', { d, fill: 'none', stroke: color, 'stroke-width': opt.width || (opt.dashed ? 2 : 2.75), 'stroke-dasharray': opt.dashed ? '6 4' : '',
+    'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity: opt.opacity == null ? 1 : opt.opacity }, g.svg);
+  const last = pts.length ? pts[pts.length - 1] : null;
+  if (opt.label && last && last.v != null) {
+    const y = g.Y(last.v);
+    el('circle', { cx: g.X(last.t), cy: y, r: opt.dashed ? 3 : 4, fill: color, stroke: css('--panel'), 'stroke-width': 2 }, g.svg);
+    (g.labels = g.labels || []).push({ y, label: opt.label, valTxt: opt.valTxt });
   }
 }
 function placeLabels(g) {
-  const ls = (g.labels || []).sort((a, b) => a.y - b.y);
-  for (let i = 1; i < ls.length; i++) if (ls[i].y - ls[i - 1].y < 26) ls[i].y = ls[i - 1].y + 26;
+  const ls = (g.labels || []).sort((a, b) => a.y - b.y), gap = g.narrow ? 24 : 26;
+  ls.forEach((l, i) => { l.y = Math.max(l.y, g.T + 6); if (i && l.y - ls[i - 1].y < gap) l.y = ls[i - 1].y + gap; });
+  const over = ls.length ? ls[ls.length - 1].y - (g.H - 22) : 0;
+  if (over > 0) ls.forEach((l) => { l.y -= over; });
   ls.forEach((l) => {
-    const y = Math.min(g.H - 16, Math.max(12, l.y));
-    el('text', { x: g.L + g.pw + 8, y: y - 2, class: 'lab' }, g.svg).textContent = l.valTxt;
-    el('text', { x: g.L + g.pw + 8, y: y + 11 }, g.svg).textContent = l.label;
+    el('text', { x: g.L + g.pw + 7, y: l.y - 1, class: 'lab' }, g.svg).textContent = l.valTxt;
+    el('text', { x: g.L + g.pw + 7, y: l.y + 11 }, g.svg).textContent = l.label;
   });
 }
 function crossLine(g) { el('line', { class: 'cross', x1: 0, x2: 0, y1: g.T, y2: g.T + g.ph, stroke: css('--muted'), 'stroke-width': 1, opacity: 0 }, g.svg); }
 
 function drawTemp(p, box) {
-  const vals = []; p.temps.forEach((t) => HIST.forEach((h) => { if (h[t.key] != null) vals.push(h[t.key]); }));
-  if (p.limit) vals.push(p.limit.v - 6);
-  let lo = vals.length ? Math.min(...vals) : 30, hi = vals.length ? Math.max(...vals) : 60;
-  lo = Math.floor((lo - 3) / 5) * 5; hi = Math.ceil((hi + 3) / 5) * 5; if (hi - lo < 15) hi = lo + 15;
-  const step = hi - lo > 40 ? 20 : 10, ticks = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
-  const g = frame(box, lo, hi, ticks, '°'); const hue = css(p.cls ? '--' + p.cls : '--cpu');
-  if (p.limit && p.limit.v <= hi) {
-    el('line', { x1: g.L, x2: g.L + g.pw, y1: g.Y(p.limit.v), y2: g.Y(p.limit.v), stroke: css('--hot'), 'stroke-width': 1, 'stroke-dasharray': '2 3' }, g.svg);
-    el('text', { x: g.L + 4, y: g.Y(p.limit.v) - 4 }, g.svg).textContent = p.limit.name + ' ab ' + p.limit.v + ' °C';
-  }
-  p.temps.forEach((t, i) => series(g, HIST.map((h) => h[t.key]), hue, i > 0, t.name, fmt(HIST.length ? HIST[HIST.length - 1][t.key] : null, p.dec || 0) + ' °C'));
+  const g = frame(box, p.range[0], p.range[1], p.ticks, '°', 'Temperatur'); const hue = hueOf(p);
+  p.lines.forEach((ln) => {
+    el('line', { x1: g.L, x2: g.L + g.pw, y1: g.Y(ln.v), y2: g.Y(ln.v), stroke: css(ln.hot ? '--hot' : '--warn'), 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.8 }, g.svg);
+    if (!g.narrow) el('text', { x: g.L + 4, y: g.Y(ln.v) - 3 }, g.svg).textContent = ln.name + ' ' + ln.v + ' °C';
+  });
+  const lastOf = (k) => HIST.length ? HIST[HIST.length - 1][k] : null;
+  p.temps.forEach((t, i) => {
+    const raw = pointsOf((h) => h[t.key]);
+    if (i === 0) series(g, raw, hue, { width: 1, opacity: 0.28 });
+    series(g, smooth(raw, 5), hue, { dashed: i > 0, label: t.name, valTxt: fmt(lastOf(t.key), p.dec || 0) + '°' });
+  });
   placeLabels(g); crossLine(g);
 }
 function drawFans(p, box) {
-  const g = frame(box, 0, 100, [0, 50, 100], '%'); const hue = css(p.cls ? '--' + p.cls : '--cpu');
-  fansOf(p).forEach((f, i) => series(g, HIST.map((h) => h.g[f.id] ? h.g[f.id].pct : null), hue, i > 0, FAN_NAME[f.pos] || f.pos, fmt(f.pct) + ' %'));
+  const g = frame(box, 0, 100, [0, 25, 50, 75, 100], '%', 'Lüfter'); const hue = hueOf(p);
+  fansOf(p).forEach((f, i) => series(g, pointsOf((h) => h.g[f.id] ? h.g[f.id].pct : null), hue, { dashed: i > 0, label: FAN_NAME[f.pos] || f.pos, valTxt: fmt(f.pct) + ' %' }));
   placeLabels(g); crossLine(g);
 }
 
-// Balken: Füllung = Lüfter jetzt, Striche = Wunsch jeder Regel, dick = Gewinner
+// Balken: Füllung = Lüfter jetzt, dünne Striche = Wunsch jeder Regel, dicker Strich = Gewinner
 function drawBar(svg, f, hue) {
-  const W = Math.max(120, svg.clientWidth || 300); svg.setAttribute('viewBox', '0 0 ' + W + ' 16'); svg.innerHTML = '';
+  const W = Math.max(80, svg.clientWidth || 300); svg.setAttribute('viewBox', '0 0 ' + W + ' 14'); svg.innerHTML = '';
   const X = (p) => 2 + Math.max(0, Math.min(100, p)) / 100 * (W - 4);
-  el('rect', { x: 2, y: 5, width: W - 4, height: 6, rx: 3, fill: css('--line') }, svg);
-  if (f.pct != null) el('rect', { x: 2, y: 5, width: Math.max(0, X(f.pct) - 2), height: 6, rx: 3, fill: hue, opacity: 0.45 }, svg);
-  f.wants.forEach((w) => { if (w.want == null || w.name === f.winner) return; el('line', { x1: X(w.want), x2: X(w.want), y1: 3, y2: 13, stroke: css('--faint'), 'stroke-width': 1.5 }, svg); });
+  el('rect', { x: 2, y: 4, width: W - 4, height: 6, rx: 3, fill: css('--line') }, svg);
+  if (f.pct != null) el('rect', { x: 2, y: 4, width: Math.max(0, X(f.pct) - 2), height: 6, rx: 3, fill: hue, opacity: 0.5 }, svg);
+  f.wants.forEach((w) => { if (w.want == null || w.name === f.winner) return; el('line', { x1: X(w.want), x2: X(w.want), y1: 2, y2: 12, stroke: css('--faint'), 'stroke-width': 1.5 }, svg); });
   const win = f.wants.find((w) => w.name === f.winner);
-  if (win) el('line', { x1: X(win.want), x2: X(win.want), y1: 0, y2: 16, stroke: css('--ink'), 'stroke-width': 3, 'stroke-linecap': 'round' }, svg);
+  if (win) el('line', { x1: X(win.want), x2: X(win.want), y1: 0, y2: 14, stroke: css('--ink'), 'stroke-width': 3, 'stroke-linecap': 'round' }, svg);
 }
 function drawFanRows(p, box) {
-  const hue = css(p.cls ? '--' + p.cls : '--cpu'); const fans = fansOf(p);
+  const hue = hueOf(p); const fans = fansOf(p);
   if (box.childElementCount !== fans.length) {
     box.innerHTML = '';
     fans.forEach((f, i) => {
       const d = document.createElement('div'); d.className = 'fan';
-      d.innerHTML = '<span class="nm"><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--' + (p.cls || 'cpu') + ')" stroke-width="2.5" stroke-dasharray="' + (i ? '6 4' : '') + '"/></svg><span></span><small></small></span>' +
+      d.innerHTML = '<span class="nm"><svg width="20" height="8"><line x1="0" y1="4" x2="20" y2="4" stroke="var(--' + (p.cls || 'cpu') + ')" stroke-width="2.5" stroke-dasharray="' + (i ? '6 4' : '') + '"/></svg><span></span><small></small></span>' +
         '<span class="val"></span><svg class="bar"></svg><span class="why"></span>';
       box.appendChild(d);
     });
@@ -222,9 +251,10 @@ function drawFanRows(p, box) {
     drawBar(d.querySelector('svg.bar'), f, hue);
     const win = f.wants.find((w) => w.name === f.winner);
     const others = f.wants.filter((w) => w !== win && w.want != null).sort((a, b) => b.want - a.want).map((w) => ruleLabel(w) + ' ' + fmt(w.want));
-    let trend = '';
-    if (f.pct != null && f.target != null && Math.abs(f.pct - f.target) > 3) trend = f.pct > f.target ? ' · fährt langsam runter' : ' · zieht nach';
-    d.querySelector('.why').innerHTML = win ? 'bestimmt von <b>' + ruleLabel(win) + ' ' + fmt(win.want) + ' %</b>' + trend + (others.length ? ' · danach ' + others.join(' · ') : '') : 'keine Kurvendaten';
+    const trend = f.pct != null && f.target != null && Math.abs(f.pct - f.target) > 3 ? (f.pct > f.target ? ' · fährt langsam runter' : ' · zieht nach') : '';
+    const why = win ? 'bestimmt von <b>' + ruleLabel(win) + ' ' + fmt(win.want) + ' %</b>' + trend + (others.length ? ' · danach ' + others.join(' · ') : '') : 'keine Kurvendaten';
+    d.querySelector('.why').innerHTML = why;
+    d.title = d.querySelector('.why').textContent;
   });
 }
 
@@ -233,21 +263,22 @@ function renderPanel(p) {
   const big = s.querySelector('.big'); const lvl = v == null ? '' : v >= p.hot ? 'hot' : v >= p.warn ? 'warn' : '';
   big.className = 'big ' + lvl;
   big.innerHTML = fmt(v, p.dec || 0) + '<small>°C</small>' + (lvl ? '<span class="flag">' + (lvl === 'hot' ? '▲▲' : '▲') + '</span>' : '');
-  s.querySelector('.stats').innerHTML = p.stats(t).map((x) => '<span>' + x[0] + ' <b>' + x[1] + '</b></span>').join('');
+  s.querySelector('.stats').innerHTML = p.stats(t).map((x) => '<span>' + (x[0] ? x[0] + ' ' : '') + '<b>' + x[1] + '</b></span>').join('');
+  drawFanRows(p, s.querySelector('.fans'));   // zuerst: bestimmt die Resthöhe für die Diagramme
   drawTemp(p, s.querySelector('.chart.temp'));
   drawFans(p, s.querySelector('.chart.fanc'));
-  drawFanRows(p, s.querySelector('.fans'));
 }
 
 // ---------- Hover ----------
 function hover(e, box, p) {
   const g = box._g; if (!g || !HIST.length) return;
   const r = box.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * g.W;
-  let i = Math.round((sx - g.L) / g.pw * (HIST_LEN - 1)) - g.off; i = Math.max(0, Math.min(HIST.length - 1, i));
-  const h = HIST[i], x = g.X(i + g.off), cr = box.querySelector('.cross'); cr.setAttribute('x1', x); cr.setAttribute('x2', x); cr.setAttribute('opacity', 0.6);
-  const ago = Math.round((Date.now() - h.t) / 1000);
+  const t = g.now - (1 - (sx - g.L) / g.pw) * SPAN;
+  let h = HIST[0]; for (const x of HIST) if (Math.abs(x.t - t) < Math.abs(h.t - t)) h = x;
+  const cr = box.querySelector('.cross'); cr.setAttribute('x1', g.X(h.t)); cr.setAttribute('x2', g.X(h.t)); cr.setAttribute('opacity', 0.6);
+  const ago = Math.round((g.now - h.t) / 1000);
   let html = '<div><span>vor ' + (ago >= 60 ? Math.floor(ago / 60) + ' min ' + (ago % 60) + ' s' : ago + ' s') + '</span></div>';
-  if (box.classList.contains('temp')) p.temps.forEach((t) => { html += '<div><span>' + t.name + '</span><b>' + fmt(h[t.key], p.dec || 0) + ' °C</b></div>'; });
+  if (box.classList.contains('temp')) p.temps.forEach((tt) => { html += '<div><span>' + tt.name + '</span><b>' + fmt(h[tt.key], p.dec || 0) + ' °C</b></div>'; });
   else fansOf(p).forEach((f) => { const hg = h.g[f.id]; html += '<div><span>' + (FAN_NAME[f.pos] || f.pos) + '</span><b>' + fmt(hg && hg.pct) + ' %</b></div>'; });
   tip.innerHTML = html; tip.hidden = false;
   tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 8, e.clientX + 14) + 'px';
