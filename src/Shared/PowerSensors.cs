@@ -195,6 +195,7 @@ namespace PowerTray.Sensors
         // ADL-PMLog-Indizes: 8 Edge, 27 Hotspot, 14 Lüfter-RPM, 15 Lüfter-%, 19 GFX-Auslastung
         public float? EdgeTemp() { return amd.Ok ? amd.Sensor(8) : nv != null ? nv.Temp() : null; }
         public float? HotspotTemp() { return amd.Ok ? amd.Sensor(27) : null; }
+        public float? MemTemp() { return amd.Ok ? amd.Sensor(9) : null; }
         public float? FanRpm() { return amd.Ok ? amd.Sensor(14) : null; }
         public float? FanPct() { return amd.Ok ? amd.Sensor(15) : nv != null ? nv.FanPct() : null; }
         public float? Load() { return amd.Ok ? amd.Sensor(19) : nv != null ? nv.Load() : null; }

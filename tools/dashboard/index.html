@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PowerTray Live</title>
+<style>
+/* Layout: Statuswand für einen Zweitmonitor - Kopfzeile, vier Temperatur-Kacheln, darunter je Lüftergruppe eine Karte mit Regel-Verlauf */
+:root {
+  --bg: #eef1f3; --panel: #fbfcfc; --ink: #0f1418; --muted: #58616a; --faint: #8b939b; --line: #dbe0e4; --axis: #c2c8cd;
+  --accent: #0d6b6e; --warn: #c26a00; --hot: #c8322f; --ok: #1d8a4a;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #6250d6; --s7: #e34948; --s0: #8b939b;
+  --mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #0e1114; --panel: #161a1e; --ink: #e8ecef; --muted: #9aa3ac; --faint: #6c757e; --line: #252b31; --axis: #343b42;
+  --accent: #46b8b8; --warn: #f0a63a; --hot: #ff6b66; --ok: #4cc77d;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #9085e9; --s7: #e66767; --s0: #6c757e;
+  color-scheme: dark } }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.4 var(--sans); }
+.app { min-height: 100%; display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; padding: 14px 16px; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* Kopf */
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.profile { display: inline-flex; align-items: center; gap: 10px; font: 600 1.45rem var(--display); }
+.profile i { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); }
+.spacer { flex: 1; }
+.meta { color: var(--muted); font-size: 0.85rem; display: inline-flex; align-items: center; gap: 8px; }
+.fresh { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.fresh.stale { background: var(--hot); }
+.clock { font: 500 1.2rem var(--mono); color: var(--muted); }
+.banner { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 8px 12px; color: var(--muted); font-size: 0.85rem; }
+
+/* Temperatur-Kacheln */
+.temps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px 8px; display: grid; gap: 2px; min-width: 0; }
+.tile .lbl { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; }
+.tile .big { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tile .big b { font: 600 2.3rem/1.05 var(--display); font-variant-numeric: tabular-nums; }
+.tile .big span { color: var(--muted); font-family: var(--mono); font-size: 0.95rem; }
+.tile .sub { color: var(--muted); font-size: 0.8rem; font-family: var(--mono); min-height: 1.2em; }
+.tile svg { height: 34px; }
+
+/* Lüftergruppen */
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-content: start; min-height: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; grid-template-rows: auto auto 1fr auto; gap: 8px; min-width: 0; }
+.card .top { display: flex; align-items: baseline; gap: 10px; }
+.card h2 { margin: 0; font: 600 1.05rem var(--display); }
+.card .where { color: var(--muted); font-size: 0.8rem; }
+.card .now { margin-left: auto; display: flex; align-items: baseline; gap: 8px; }
+.card .now b { font: 600 1.9rem/1 var(--display); font-variant-numeric: tabular-nums; }
+.card .now span { color: var(--muted); font-family: var(--mono); font-size: 0.85rem; }
+.why { font-size: 0.85rem; color: var(--muted); display: flex; align-items: center; gap: 8px; min-width: 0; }
+.why em { font-style: normal; color: var(--ink); font-weight: 600; }
+.why .sw { flex: none; }
+.chart { position: relative; min-height: 120px; }
+.chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rules { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 12px; }
+.rule { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); padding: 2px 4px; border-radius: 5px; }
+.rule .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule .v { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.rule.win { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--ink); font-weight: 600; }
+.rule.off { opacity: 0.55; }
+
+svg text { font: 11px var(--sans); fill: var(--faint); }
+footer { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 0.8rem; align-items: center; }
+footer span { display: inline-flex; align-items: center; gap: 6px; }
+.tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; box-shadow: 0 6px 20px rgba(0,0,0,0.18); z-index: 5; min-width: 180px; }
+.tip div { display: flex; justify-content: space-between; gap: 14px; }
+.tip b { font-family: var(--mono); font-weight: 500; }
+@media (max-width: 700px) { .groups { grid-template-columns: minmax(0, 1fr); } .tile .big b { font-size: 1.9rem; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="profile"><i id="pdot"></i><span id="profile">–</span></div>
+    <div class="spacer"></div>
+    <span class="meta"><span class="fresh" id="fresh"></span><span id="age">verbinde …</span></span>
+    <span class="clock" id="clock"></span>
+  </header>
+  <div>
+    <div class="banner" id="banner" hidden></div>
+    <section class="temps" id="temps"></section>
+  </div>
+  <section class="groups" id="groups"></section>
+  <footer>
+    <span>Jede Linie = was eine Regel gerade will · dicke Linie = tatsächliche Drehzahl · der Lüfter folgt dem <b>Maximum</b>, mit weicher Rampe</span>
+    <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--ink)" stroke-width="2"/></svg>schnell (Watt)</span>
+    <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--ink)" stroke-width="2" stroke-dasharray="5 3"/></svg>Dauerwärme (wartet 10–20 s)</span>
+    <span><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" stroke="var(--ink)" stroke-width="2" stroke-dasharray="1.5 3"/></svg>Notfall</span>
+  </footer>
+</div>
+<div class="tip" id="tip" hidden></div>
+<script>
+'use strict';
+const KIND = {
+  cpuw: { c: '--s1', d: '', n: 'CPU-Watt' }, gpuw: { c: '--s2', d: '', n: 'GPU-Watt' }, totw: { c: '--s3', d: '', n: 'Gesamt-Watt' },
+  luft: { c: '--s4', d: '', n: 'Gehäuseluft' }, gpud: { c: '--s5', d: '5 3', n: 'GPU-Hotspot' }, cpud: { c: '--s6', d: '5 3', n: 'CPU-Dauer' },
+  cput: { c: '--s6', d: '', n: 'CPU-Temp' }, not: { c: '--s7', d: '1.5 3', n: 'Notfall' }, flat: { c: '--s0', d: '', n: 'fest' }, other: { c: '--s0', d: '', n: '' }
+};
+const GROUP_NAME = { CPU: 'CPU-Kühler', GPU: 'GPU-Lüfter' };
+const PROFILE_COLOR = { leise: '#3CB371', ausgewogen: '#4A90E2', leistung: '#F5A623', turbo: '#e34948' };
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 0) => v == null || !isFinite(v) ? '–' : Number(v).toFixed(d).replace('.', ',');
+const ruleName = (n) => n.replace(/^T\s+/, '').replace(/Luefter/g, 'Lüfter').replace(/Gehaeuse/g, 'Gehäuse').replace(/-W\b/, '-Watt').replace(/ Dauer H$/, ' Dauer').replace(/ Dauer O$/, ' Dauer');
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, a, p) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+function tempColor(c) { return c == null ? css('--faint') : c >= 90 ? css('--hot') : c >= 80 ? css('--warn') : css('--ink'); }
+
+let STATE = null, HIST = [];
+const tip = $('tip');
+
+// ---------- Temperatur-Kacheln ----------
+const TILES = [
+  { id: 'cpu', lbl: 'CPU', key: 'cpuT', main: (t) => fmt(t.cpuT) + ' °C', side: (t) => fmt(t.cpuW) + ' W', sub: (t) => 'heißester Kern ' + fmt(t.cpuMax) + ' °C' },
+  { id: 'gpu', lbl: 'Grafikkarte · Hotspot', key: 'gpuHot', main: (t) => fmt(t.gpuHot) + ' °C', side: (t) => fmt(t.gpuW) + ' W', sub: (t) => t.gpuHot == null ? 'GPU-Werte fehlen noch' : 'Edge ' + fmt(t.gpuEdge) + ' °C · VRAM ' + fmt(t.gpuMem) + ' °C · ' + fmt(t.gpuLoad) + ' % Last' },
+  { id: 'case', lbl: 'Gehäuseluft', key: 'caseT', main: (t) => fmt(t.caseT, 1) + ' °C', side: () => '', sub: () => 'Board-Sensor, steigt mit der Abwärme' },
+  { id: 'vrm', lbl: 'Spannungswandler', key: 'vrmT', main: (t) => fmt(t.vrmT) + ' °C', side: (t) => 'Chipsatz ' + fmt(t.chipT) + ' °C', sub: () => 'CPU-Stromversorgung am Sockel' }
+];
+const tempsBox = $('temps');
+TILES.forEach((d) => {
+  const t = document.createElement('div'); t.className = 'tile'; t.id = 'tile-' + d.id;
+  t.innerHTML = '<span class="lbl">' + d.lbl + '</span><div class="big"><b></b><span></span></div><span class="sub"></span><svg viewBox="0 0 300 34" preserveAspectRatio="none"></svg>';
+  tempsBox.appendChild(t);
+});
+function renderTiles(t) {
+  TILES.forEach((d) => {
+    const n = $('tile-' + d.id); const v = t[d.key];
+    n.querySelector('b').textContent = d.main(t); n.querySelector('b').style.color = d.key === 'caseT' ? css('--ink') : tempColor(v);
+    n.querySelector('.big span').textContent = d.side(t); n.querySelector('.sub').textContent = d.sub(t);
+    const svg = n.querySelector('svg'); svg.innerHTML = '';
+    const vals = HIST.map((h) => h[d.key]).filter((x) => x != null);
+    if (vals.length > 1) {
+      let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
+      const X = (i) => i / (HIST_LEN - 1) * 300, off = HIST_LEN - HIST.length, Y = (v) => 31 - (v - lo) / (hi - lo) * 28;
+      let dd = '', area = '';
+      HIST.forEach((h, i) => { const v = h[d.key]; if (v == null) return; const s = X(i + off).toFixed(1) + ',' + Y(v).toFixed(1); dd += (dd ? 'L' : 'M') + s; });
+      const col = d.key === 'caseT' ? css('--accent') : tempColor(v);
+      el('path', { d: dd + 'L300,34L' + X(off + HIST.findIndex((h) => h[d.key] != null)).toFixed(1) + ',34Z', fill: col, opacity: 0.1 }, svg);
+      el('path', { d: dd, fill: 'none', stroke: col, 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'stroke-linejoin': 'round' }, svg);
+    }
+  });
+}
+const HIST_LEN = 300;
+
+// ---------- Gruppen-Karten ----------
+const groupsBox = $('groups'); let cardIds = '';
+function ensureCards(groups) {
+  const ids = groups.map((g) => g.id).join('|'); if (ids === cardIds) return; cardIds = ids; groupsBox.innerHTML = '';
+  groups.forEach((g) => {
+    const c = document.createElement('article'); c.className = 'card'; c.id = 'card-' + g.id;
+    c.innerHTML = '<div class="top"><h2></h2><span class="where"></span><div class="now"><b></b><span></span></div></div>' +
+      '<div class="why"></div><div class="chart"><svg preserveAspectRatio="none"></svg></div><div class="rules"></div>';
+    groupsBox.appendChild(c);
+    const chart = c.querySelector('.chart');
+    chart.addEventListener('pointermove', (e) => hover(e, g.id, chart));
+    chart.addEventListener('pointerleave', () => { tip.hidden = true; const x = chart.querySelector('.cross'); if (x) x.setAttribute('opacity', 0); });
+  });
+}
+function swatch(kind, w = 22) { const k = KIND[kind] || KIND.other; return '<svg class="sw" width="' + w + '" height="8"><line x1="0" y1="4" x2="' + w + '" y2="4" stroke="var(' + k.c + ')" stroke-width="2.5" stroke-dasharray="' + k.d + '"/></svg>'; }
+
+function renderCard(g) {
+  const c = $('card-' + g.id); if (!c) return;
+  c.querySelector('h2').textContent = GROUP_NAME[g.pos] || g.pos;
+  c.querySelector('.where').textContent = g.pos === 'CPU' || g.pos === 'GPU' ? '' : g.count + '× ' + (g.intake ? 'rein' : 'raus');
+  c.querySelector('.now b').textContent = fmt(g.pct) + ' %';
+  c.querySelector('.now span').textContent = g.rpm != null ? fmt(g.rpm) + ' RPM' : '';
+  const win = g.wants.find((w) => w.name === g.winner);
+  c.querySelector('.why').innerHTML = win ? swatch(win.kind) + '<span>Ziel <em class="mono">' + fmt(g.target) + ' %</em> · bestimmt von <em>' + ruleName(win.name) + '</em>' +
+    (win.slow ? ' (Dauerregel)' : '') + (g.pct != null && g.target != null && Math.abs(g.pct - g.target) > 3 ? ' · Lüfter ' + (g.pct > g.target ? 'fährt langsam runter' : 'zieht nach') : '') + '</span>'
+    : '<span>keine Kurvendaten' + (g.pos === 'GPU' ? ' – GPU-Werte fehlen noch' : '') + '</span>';
+  const rules = c.querySelector('.rules'); rules.innerHTML = '';
+  g.wants.forEach((w) => {
+    const r = document.createElement('div'); r.className = 'rule' + (w.name === g.winner ? ' win' : '') + (w.want == null ? ' off' : '');
+    const inp = w.input == null ? '–' : fmt(w.input, w.unit === 'W' ? 0 : 0) + ' ' + w.unit;
+    r.innerHTML = swatch(w.kind) + '<span class="nm" title="' + ruleName(w.name) + '">' + ruleName(w.name) + ' <span class="mono">' + inp + '</span></span><span class="v">' + fmt(w.want) + ' %</span>';
+    rules.appendChild(r);
+  });
+  drawChart(c.querySelector('.chart'), g);
+}
+
+function drawChart(box, g) {
+  const svg = box.querySelector('svg'); const W = Math.max(200, box.clientWidth), H = Math.max(100, box.clientHeight);
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.innerHTML = '';
+  const L = 34, R = 8, T = 6, B = 16, pw = W - L - R, ph = H - T - B;
+  const X = (i) => L + i / (HIST_LEN - 1) * pw, Y = (p) => T + ph - Math.max(0, Math.min(100, p)) / 100 * ph, off = HIST_LEN - HIST.length;
+  [0, 50, 100].forEach((p) => { el('line', { x1: L, x2: L + pw, y1: Y(p), y2: Y(p), stroke: css('--line'), 'stroke-width': 1 }, svg); el('text', { x: L - 6, y: Y(p) + 4, 'text-anchor': 'end' }, svg).textContent = p + '%'; });
+  el('text', { x: L, y: H - 2 }, svg).textContent = '−10 min'; el('text', { x: L + pw, y: H - 2, 'text-anchor': 'end' }, svg).textContent = 'jetzt';
+  const line = (vals, col, w, dash, op) => {
+    let d = ''; vals.forEach((v, i) => { if (v == null) { return; } d += (d && vals[i - 1] != null ? 'L' : 'M') + X(i + off).toFixed(1) + ',' + Y(v).toFixed(1); });
+    if (d) el('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-dasharray': dash || '', 'stroke-linejoin': 'round', opacity: op == null ? 1 : op }, svg);
+  };
+  g.wants.forEach((w, k) => { const kd = KIND[w.kind] || KIND.other; line(HIST.map((h) => h.g[g.id] ? h.g[g.id].w[k] : null), css(kd.c), w.name === g.winner ? 2.2 : 1.6, kd.d, w.name === g.winner ? 1 : 0.75); });
+  line(HIST.map((h) => h.g[g.id] ? h.g[g.id].pct : null), css('--ink'), 3);
+  const last = HIST.length ? HIST[HIST.length - 1].g[g.id] : null;
+  if (last && last.pct != null) el('circle', { cx: X(HIST_LEN - 1), cy: Y(last.pct), r: 4, fill: css('--ink'), stroke: css('--panel'), 'stroke-width': 2 }, svg);
+  el('line', { class: 'cross', x1: 0, x2: 0, y1: T, y2: T + ph, stroke: css('--muted'), 'stroke-width': 1, opacity: 0 }, svg);
+  box._geo = { L, pw, W };
+}
+
+function hover(e, gid, box) {
+  const g = STATE && STATE.groups.find((x) => x.id === gid); if (!g || !box._geo || !HIST.length) return;
+  const r = box.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * box._geo.W;
+  const off = HIST_LEN - HIST.length; let i = Math.round((sx - box._geo.L) / box._geo.pw * (HIST_LEN - 1)) - off;
+  i = Math.max(0, Math.min(HIST.length - 1, i)); const h = HIST[i], hg = h.g[gid]; if (!hg) return;
+  const x = box._geo.L + (i + off) / (HIST_LEN - 1) * box._geo.pw; const cr = box.querySelector('.cross'); cr.setAttribute('x1', x); cr.setAttribute('x2', x); cr.setAttribute('opacity', 0.6);
+  const ago = Math.round((Date.now() - h.t) / 1000);
+  let html = '<div><span>vor ' + (ago >= 60 ? Math.floor(ago / 60) + ' min ' + (ago % 60) + ' s' : ago + ' s') + '</span></div><div><span>Lüfter</span><b>' + fmt(hg.pct) + ' %</b></div>';
+  g.wants.forEach((w, k) => { html += '<div><span>' + swatch(w.kind, 14) + ' ' + ruleName(w.name) + '</span><b>' + fmt(hg.w[k]) + ' %</b></div>'; });
+  tip.innerHTML = html; tip.hidden = false;
+  const tx = Math.min(window.innerWidth - tip.offsetWidth - 8, e.clientX + 14), ty = Math.min(window.innerHeight - tip.offsetHeight - 8, e.clientY + 14);
+  tip.style.left = tx + 'px'; tip.style.top = ty + 'px';
+}
+
+// ---------- Laden ----------
+async function load() {
+  try {
+    const [s, h] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/history').then((r) => r.json())]);
+    STATE = s; HIST = h;
+    if (!s.ok) { $('age').textContent = s.error; $('fresh').classList.add('stale'); return; }
+    $('profile').textContent = s.profile || '–';
+    $('pdot').style.background = PROFILE_COLOR[(s.profile || '').toLowerCase()] || css('--accent');
+    const stale = s.liveAge == null || s.liveAge > 10;
+    $('fresh').classList.toggle('stale', stale);
+    $('age').textContent = stale ? 'Sensordaten veraltet (' + fmt(s.liveAge) + ' s) – läuft FanControl?' : 'live';
+    const b = $('banner');
+    if (!s.hasGpu) { b.hidden = false; b.textContent = 'GPU-Werte (Watt, Hotspot, GPU-Lüfter) fehlen noch: Dafür braucht FanControl die neue Version des WattSensors-Plugins. Alles andere ist live.'; }
+    else b.hidden = true;
+    renderTiles(s.temps); ensureCards(s.groups); s.groups.forEach(renderCard);
+  } catch (e) { $('age').textContent = 'Server nicht erreichbar'; $('fresh').classList.add('stale'); }
+}
+function clock() { $('clock').textContent = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); }
+load(); clock(); setInterval(load, 2000); setInterval(clock, 10000);
+window.addEventListener('resize', () => { if (STATE && STATE.ok) STATE.groups.forEach(renderCard); });
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (STATE && STATE.ok) { renderTiles(STATE.temps); STATE.groups.forEach(renderCard); } });
+</script>
+</body>
+</html>
