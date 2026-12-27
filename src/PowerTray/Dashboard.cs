@@ -22,11 +22,12 @@ namespace PowerTray
         static readonly Color[] Series = { Hex("#79C0FF"), Hex("#FFA657"), Hex("#D2A8FF"), Hex("#7EE787"), Hex("#FF7B72"), Hex("#E3B341") };
 
         readonly TrayApp app;
-        readonly Font fTitle = new Font("Segoe UI Semibold", 8.5f), fBody = new Font("Segoe UI", 9f), fBold = new Font("Segoe UI Semibold", 9.5f),
-            fBig = new Font("Segoe UI Semibold", 18f), fNum = new Font("Consolas", 18f), fNumS = new Font("Consolas", 9f), fNumM = new Font("Consolas", 11f, FontStyle.Bold);
+        // Gezeichnet wird in logischen Pixeln (96 dpi); zoom rechnet auf den Bildschirm um, auf dem das Fenster gerade liegt.
+        float zoom;
+        Font fTitle, fBody, fBold, fBig, fNumS, fNumM;
         bool fullscreen, docked;
         Rectangle restoreBounds;
-        Rectangle killBtn, dockBtn, benchBtn;
+        Rectangle killBtn, dockBtn, benchBtn, settingsBtn;   // logische Pixel
         List<MeasureStep> measure; DateTime measureStamp;
 
         class MeasureStep { public string Name, Sub; public int CpuFan, CaseFan; public double? C, W; public bool Hot, Profile; }
@@ -36,26 +37,29 @@ namespace PowerTray
             this.app = app;
             base.Text = "PowerTray Dashboard";
             BackColor = Bg; ForeColor = Ink;
+            Icon = Icon.ExtractAssociatedIcon(app.ExePath);
             MinimumSize = new Size(340, 560);
             StartPosition = FormStartPosition.Manual;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.F11) ToggleFullscreen(); else if (e.KeyCode == Keys.Escape && fullscreen) ToggleFullscreen(); };
             MouseClick += OnClick;
-            MouseMove += (s, e) => Cursor = killBtn.Contains(e.Location) || dockBtn.Contains(e.Location) || benchBtn.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+            MouseMove += (s, e) => { var p = Logical(e.Location); Cursor = killBtn.Contains(p) || dockBtn.Contains(p) || benchBtn.Contains(p) || settingsBtn.Contains(p) ? Cursors.Hand : Cursors.Default; };
 
-            Rectangle b = app.DashboardBounds;
+            Rectangle b = app.Cfg.DashboardBounds;
             if (b.Width > 0 && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(b))) Bounds = b;
             else { var wa = Screen.PrimaryScreen.WorkingArea; Bounds = new Rectangle(wa.X + 80, wa.Y + 60, 1280, 820); }
-            if (app.DashboardMaximized) WindowState = FormWindowState.Maximized;
+            if (app.Cfg.DashboardMaximized) WindowState = FormWindowState.Maximized;
             FormClosing += delegate { if (!fullscreen) app.SaveDashboardBounds(WindowState == FormWindowState.Normal ? Bounds : RestoreBounds, WindowState == FormWindowState.Maximized); };
         }
 
         void OnClick(object s, MouseEventArgs e)
         {
-            if (killBtn.Contains(e.Location)) app.KillGame();
-            else if (dockBtn.Contains(e.Location)) ToggleDock();
-            else if (benchBtn.Contains(e.Location)) { if (app.Bench.Running) app.StopBenchmark(); else app.StartBenchmark(); Invalidate(); }
+            var p = Logical(e.Location);
+            if (killBtn.Contains(p)) app.KillGame();
+            else if (dockBtn.Contains(p)) ToggleDock();
+            else if (settingsBtn.Contains(p)) app.ShowSettings(false);
+            else if (benchBtn.Contains(p)) { if (app.Bench.Running) app.StopBenchmark(); else app.StartBenchmark(); Invalidate(); }
         }
 
         void ToggleFullscreen()
@@ -70,7 +74,7 @@ namespace PowerTray
         {
             if (fullscreen) ToggleFullscreen();
             WindowState = FormWindowState.Normal;
-            if (!docked) { restoreBounds = Bounds; var wa = Screen.FromControl(this).WorkingArea; Bounds = new Rectangle(wa.Right - 400, wa.Top, 400, wa.Height); }
+            if (!docked) { restoreBounds = Bounds; var wa = Screen.FromControl(this).WorkingArea; int w = Math.Min(wa.Width, (int)(400 * zoom)); Bounds = new Rectangle(wa.Right - w, wa.Top, w, wa.Height); }
             else Bounds = restoreBounds;
             docked = !docked;
         }
@@ -80,21 +84,51 @@ namespace PowerTray
         static Color TempColor(float? c) { if (!c.HasValue) return Dim; return c < 60 ? Cool : c < 80 ? Mix(Cool, Warm, (c.Value - 60) / 20f) : Mix(Warm, Hot, (c.Value - 80) / 12f); }
         static string N(float? v, string fmt = "0") { return v.HasValue ? v.Value.ToString(fmt) : "–"; }
 
+        // ================================================================ Skalierung
+
+        Size View { get { return new Size((int)(ClientSize.Width / zoom), (int)(ClientSize.Height / zoom)); } }
+        Point Logical(Point p) { return new Point((int)(p.X / zoom), (int)(p.Y / zoom)); }
+
+        void UpdateZoom()
+        {
+            uint dpi = 0;
+            try { dpi = Native.GetDpiForWindow(Handle); } catch (EntryPointNotFoundException) { }   // vor Windows 10 1607
+            float z = dpi > 0 ? dpi / 96f : 1f;
+            if (z == zoom) return;
+            FreeFonts();
+            zoom = z;
+            Func<string, float, FontStyle, Font> f = (name, pt, st) => new Font(name, pt * 96f / 72f * z, st, GraphicsUnit.Pixel);
+            fTitle = f("Segoe UI Semibold", 8.5f, FontStyle.Regular); fBody = f("Segoe UI", 9f, FontStyle.Regular); fBold = f("Segoe UI Semibold", 9.5f, FontStyle.Regular);
+            fBig = f("Segoe UI Semibold", 18f, FontStyle.Regular); fNumS = f("Consolas", 9f, FontStyle.Regular); fNumM = f("Consolas", 11f, FontStyle.Bold);
+        }
+
+        void FreeFonts() { foreach (var f in new[] { fTitle, fBody, fBold, fBig, fNumS, fNumM }) if (f != null) f.Dispose(); }
+
+        protected override void Dispose(bool disposing) { if (disposing) FreeFonts(); base.Dispose(disposing); }
+
+        // TextRenderer (GDI) kennt die Skalierung des Graphics-Objekts nicht -> hier umrechnen.
+        Rectangle Dev(Rectangle r) { return Rectangle.Round(new RectangleF(r.X * zoom, r.Y * zoom, r.Width * zoom, r.Height * zoom)); }
+        void Txt(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags flags = TextFormatFlags.Default) { TextRenderer.DrawText(g, s, f, Dev(r), c, flags | TextFormatFlags.NoPrefix); }
+        void Txt(Graphics g, string s, Font f, Point p, Color c) { TextRenderer.DrawText(g, s, f, new Point((int)(p.X * zoom), (int)(p.Y * zoom)), c, TextFormatFlags.NoPrefix); }
+        Size Measure(string s, Font f) { var z = TextRenderer.MeasureText(s, f); return new Size((int)Math.Ceiling(z.Width / zoom), (int)Math.Ceiling(z.Height / zoom)); }
+
         // ================================================================ Layout
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            UpdateZoom();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Bg);
-            killBtn = dockBtn = benchBtn = Rectangle.Empty;
+            g.ScaleTransform(zoom, zoom);
+            killBtn = dockBtn = benchBtn = settingsBtn = Rectangle.Empty;
             LoadMeasure();
-            if (ClientSize.Width < 760) PaintNarrow(g); else PaintWide(g);
+            if (View.Width < 760) PaintNarrow(g); else PaintWide(g);
         }
 
         void PaintWide(Graphics g)
         {
-            int m = 16, gap = 12, W = ClientSize.Width, H = ClientSize.Height;
+            int m = 16, gap = 12, W = View.Width, H = View.Height;
             int y = m;
             DrawHeader(g, new Rectangle(m, y, W - 2 * m, 40), false); y += 44;
             DrawRules(g, new Rectangle(m, y, W - 2 * m, 40), false); y += 40 + gap;
@@ -118,7 +152,7 @@ namespace PowerTray
         // Temperaturen, Lüfter und Benchmark haben feste Höhen; das PC-Modell bekommt den Rest (oder entfällt, wenn zu wenig Platz).
         void PaintNarrow(Graphics g)
         {
-            int m = 10, gap = 8, W = ClientSize.Width, H = ClientSize.Height, w = W - 2 * m;
+            int m = 10, gap = 8, W = View.Width, H = View.Height, w = W - 2 * m;
             int y = m;
             DrawHeader(g, new Rectangle(m, y, w, 40), true); y += 44;
             y = DrawRules(g, new Rectangle(m, y, w, 0), w < 480) + gap;   // ab 480 px nebeneinander, spart ~80 px
@@ -144,7 +178,7 @@ namespace PowerTray
         Rectangle PanelBox(Graphics g, Rectangle r, string title)
         {
             using (var p = Round(r, 8)) using (var b = new SolidBrush(Panel)) using (var pen = new Pen(Line)) { g.FillPath(b, p); g.DrawPath(pen, p); }
-            if (title != null) TextRenderer.DrawText(g, title.ToUpperInvariant(), fTitle, new Rectangle(r.X + 12, r.Y + 8, r.Width - 24, 16), Muted, TextFormatFlags.EndEllipsis);
+            if (title != null) Txt(g, title.ToUpperInvariant(), fTitle, new Rectangle(r.X + 12, r.Y + 8, r.Width - 24, 16), Muted, TextFormatFlags.EndEllipsis);
             return new Rectangle(r.X + 12, r.Y + (title != null ? 28 : 10), r.Width - 24, r.Height - (title != null ? 36 : 20));
         }
 
@@ -156,17 +190,17 @@ namespace PowerTray
             Profile p = idx >= 0 ? app.Profiles[idx] : null;
             using (var b = new SolidBrush(p != null ? p.Color : Muted)) g.FillEllipse(b, r.X, r.Y + 8, 18, 18);
             string name = p != null ? p.Name : Power.Name(Power.Active());
-            TextRenderer.DrawText(g, name, fBig, new Rectangle(r.X + 26, r.Y, r.Width - 220, 34), Ink, TextFormatFlags.EndEllipsis);
+            Txt(g, name, fBig, new Rectangle(r.X + 26, r.Y, r.Width - 250, 34), Ink, TextFormatFlags.EndEllipsis);
 
             // Benchmark-Knopf (Start / Stop)
-            benchBtn = new Rectangle(r.Right - 84 - 96, r.Y + 4, 92, 26);
+            benchBtn = new Rectangle(r.Right - 84 - 126, r.Y + 4, 92, 26);
             bool run = app.Bench.Running;
             using (var path = Round(benchBtn, 4))
             {
                 using (var b = new SolidBrush(run ? Hex("#8B1E1E") : Mix(Panel, Good, 0.15f))) g.FillPath(b, path);
                 using (var pen = new Pen(run ? Hot : Line)) g.DrawPath(pen, path);
             }
-            TextRenderer.DrawText(g, run ? L.T("■ Stopp", "■ Stop") : "▶ Benchmark", fBold, benchBtn, run ? Color.White : Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Txt(g, run ? L.T("■ Stopp", "■ Stop") : "▶ Benchmark", fBold, benchBtn, run ? Color.White : Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
             // Andock-Knopf
             dockBtn = new Rectangle(r.Right - 30, r.Y + 4, 28, 26);
@@ -175,14 +209,28 @@ namespace PowerTray
                 g.DrawRectangle(pen, dockBtn.X + 6, dockBtn.Y + 6, 16, 14);
                 using (var b = new SolidBrush(docked ? Ink : Muted)) g.FillRectangle(b, dockBtn.X + 16, dockBtn.Y + 6, 6, 14);
             }
-            TextRenderer.DrawText(g, DateTime.Now.ToString("HH:mm"), fNumS, new Point(r.Right - 76, r.Y + 10), Muted);
+            Txt(g, DateTime.Now.ToString("HH:mm"), fNumS, new Point(r.Right - 106, r.Y + 10), Muted);
+
+            settingsBtn = new Rectangle(r.Right - 60, r.Y + 4, 28, 26);
+            Gear(g, new PointF(settingsBtn.X + 14, settingsBtn.Y + 13), Muted);
 
             if (!narrow)
             {
                 string hw = HwLine();
-                var hs = TextRenderer.MeasureText(name, fBig);
-                TextRenderer.DrawText(g, hw, fBody, new Rectangle(r.X + 40 + hs.Width, r.Y + 12, r.Width - hs.Width - 280, 18), Muted, TextFormatFlags.EndEllipsis);
+                var hs = Measure(name, fBig);
+                Txt(g, hw, fBody, new Rectangle(r.X + 40 + hs.Width, r.Y + 12, r.Width - hs.Width - 270, 18), Muted, TextFormatFlags.EndEllipsis);
             }
+        }
+
+        static void Gear(Graphics g, PointF c, Color col)
+        {
+            using (var pen = new Pen(col, 2.2f)) g.DrawEllipse(pen, c.X - 4.5f, c.Y - 4.5f, 9, 9);
+            using (var pen = new Pen(col, 2.6f))
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = i * Math.PI / 4;
+                    g.DrawLine(pen, c.X + (float)Math.Cos(a) * 5.5f, c.Y + (float)Math.Sin(a) * 5.5f, c.X + (float)Math.Cos(a) * 8f, c.Y + (float)Math.Sin(a) * 8f);
+                }
         }
 
         static string HwLine()
@@ -217,31 +265,31 @@ namespace PowerTray
                     using (var pen = new Pen(active ? pc : Line, active ? 2f : 1f)) g.DrawPath(pen, path);
                 }
                 using (var b = new SolidBrush(active ? pc : Dim)) g.FillEllipse(b, box.X + 8, box.Y + 8, 18, 18);
-                TextRenderer.DrawText(g, (i + 1).ToString(), fTitle, new Rectangle(box.X + 8, box.Y + 8, 18, 18), active ? Bg : Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(g, Automation.StateName(st), fBold, new Point(box.X + 32, box.Y + 8), active ? Ink : Muted);
-                int tx = box.X + 32 + TextRenderer.MeasureText(Automation.StateName(st), fBold).Width + 8;
+                Txt(g, (i + 1).ToString(), fTitle, new Rectangle(box.X + 8, box.Y + 8, 18, 18), active ? Bg : Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                Txt(g, Automation.StateName(st), fBold, new Point(box.X + 32, box.Y + 8), active ? Ink : Muted);
+                int tx = box.X + 32 + Measure(Automation.StateName(st), fBold).Width + 8;
                 int right = box.Right - 10;
 
                 if (st == AutoState.Game && a.Game != null)
                 {
                     killBtn = new Rectangle(box.Right - 92, box.Y + 5, 84, box.Height - 10);
                     using (var path = Round(killBtn, 4)) using (var b = new SolidBrush(Hex("#8B1E1E"))) g.FillPath(b, path);
-                    TextRenderer.DrawText(g, L.T("■ Beenden", "■ Quit"), fBold, killBtn, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    Txt(g, L.T("■ Beenden", "■ Quit"), fBold, killBtn, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     right = killBtn.X - 6;
-                    TextRenderer.DrawText(g, a.Game, fBody, new Rectangle(tx, box.Y + 9, right - tx, 18), Ink, TextFormatFlags.EndEllipsis);
+                    Txt(g, a.Game, fBody, new Rectangle(tx, box.Y + 9, right - tx, 18), Ink, TextFormatFlags.EndEllipsis);
                 }
                 else if (st == AutoState.Idle)
                 {
                     double frac = Math.Min(1, a.Idle.TotalMinutes / Math.Max(1, a.S.IdleMinutes));
                     string t = ((int)a.Idle.TotalMinutes) + ":" + a.Idle.Seconds.ToString("00") + "/" + a.S.IdleMinutes;
-                    int tw = TextRenderer.MeasureText(t, fNumS).Width;
+                    int tw = Measure(t, fNumS).Width;
                     var bar = new Rectangle(tx, box.Y + 14, Math.Max(10, right - tx - tw - 6), 6);
                     using (var b = new SolidBrush(Line)) g.FillRectangle(b, bar);
                     using (var b = new SolidBrush(frac >= 1 ? pc : Muted)) g.FillRectangle(b, bar.X, bar.Y, (int)(bar.Width * frac), bar.Height);
-                    TextRenderer.DrawText(g, t, fNumS, new Point(right - tw, box.Y + 10), Muted);
+                    Txt(g, t, fNumS, new Point(right - tw, box.Y + 10), Muted);
                 }
                 else if (active && a.ManualOverride)
-                    TextRenderer.DrawText(g, L.T("manuell", "manual"), fBody, new Point(tx, box.Y + 9), Warm);
+                    Txt(g, L.T("manuell", "manual"), fBody, new Point(tx, box.Y + 9), Warm);
                 y += chipH + gap;
             }
             return vertical ? y - gap : r.Y + chipH;
@@ -314,8 +362,8 @@ namespace PowerTray
             {
                 int lx = c.X + (li % 2) * colW, ly = ly0 + (li / 2) * 18;
                 string arrow = grp.Intake ? "→ " : "← ";
-                TextRenderer.DrawText(g, arrow + grp.Label + (grp.Count > 1 ? " " + grp.Count + "×" : ""), fBody, new Point(lx, ly), grp.Intake ? Air : Muted);
-                TextRenderer.DrawText(g, N(grp.Rpm) + " rpm", fNumS, new Rectangle(lx, ly + 1, colW - 8, 16), Ink, TextFormatFlags.Right);
+                Txt(g, arrow + grp.Label + (grp.Count > 1 ? " " + grp.Count + "×" : ""), fBody, new Point(lx, ly), grp.Intake ? Air : Muted);
+                Txt(g, N(grp.Rpm) + " rpm", fNumS, new Rectangle(lx, ly + 1, colW - 8, 16), Ink, TextFormatFlags.Right);
                 li++;
             }
 
@@ -328,10 +376,10 @@ namespace PowerTray
                 string txt = ratio > 1.05 ? L.T("Überdruck", "Positive pressure") : ratio < 0.95 ? L.T("Unterdruck", "Negative pressure") : L.T("ausgeglichen", "balanced");
                 Color col = ratio > 1.05 ? Good : ratio < 0.95 ? Warm : Muted;
                 string s = txt + "  " + L.T("rein", "in") + " " + (inA / 1000).ToString("0.0") + "k : " + L.T("raus", "out") + " " + (outA / 1000).ToString("0.0") + "k rpm";
-                TextRenderer.DrawText(g, s, fBold, new Rectangle(c.X, cas.Bottom + (int)fr + 4, c.Width, 18), col, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+                Txt(g, s, fBold, new Rectangle(c.X, cas.Bottom + (int)fr + 4, c.Width, 18), col, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
             }
             if (!app.Live.Fresh)
-                TextRenderer.DrawText(g, L.T("Keine Board-Sensoren (WattSensors-Plugin mit LiveDaten=1 in FanControl nötig)", "No board sensors (needs WattSensors plugin with LiveDaten=1)"),
+                Txt(g, L.T("Keine Board-Sensoren (WattSensors-Plugin mit LiveDaten=1 in FanControl nötig)", "No board sensors (needs WattSensors plugin with LiveDaten=1)"),
                     fBody, new Rectangle(c.X, c.Y - 2, c.Width, 18), Warm, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
         }
 
@@ -345,8 +393,13 @@ namespace PowerTray
             }
             string t = label + "  " + N(temp) + " °C";
             string w = N(watts) + " W";
-            TextRenderer.DrawText(g, t, fBold, Rectangle.Round(new RectangleF(r.X, r.Y + r.Height / 2 - 17, r.Width, 18)), Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, w, fNumS, Rectangle.Round(new RectangleF(r.X, r.Y + r.Height / 2 + 1, r.Width, 16)), Muted, TextFormatFlags.HorizontalCenter);
+            if (r.Height < 36)   // zu flach für zwei Zeilen
+            {
+                Txt(g, t + "  ·  " + w, fBold, Rectangle.Round(r), Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                return;
+            }
+            Txt(g, t, fBold, Rectangle.Round(new RectangleF(r.X, r.Y + r.Height / 2 - 17, r.Width, 18)), Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+            Txt(g, w, fNumS, Rectangle.Round(new RectangleF(r.X, r.Y + r.Height / 2 + 1, r.Width, 16)), Muted, TextFormatFlags.HorizontalCenter);
         }
 
         void Fan(Graphics g, PointF p, float rad, FanGroup grp, PointF dir, bool arrow)
@@ -357,7 +410,7 @@ namespace PowerTray
             using (var b = new SolidBrush(Bg)) g.FillEllipse(b, rect);
             using (var pen = new Pen(Line, 3f)) g.DrawEllipse(pen, rect);
             if (grp.Percent.HasValue) using (var pen = new Pen(col, 3f)) g.DrawArc(pen, rect, -90, 360f * pct / 100f);
-            TextRenderer.DrawText(g, N(grp.Percent), fTitle, Rectangle.Round(rect), Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Txt(g, N(grp.Percent), fTitle, Rectangle.Round(rect), Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             // Luftpfeil (Länge ~ Drehzahl)
             if (arrow && grp.Percent.HasValue)
             {
@@ -385,7 +438,7 @@ namespace PowerTray
             Rectangle c = PanelBox(g, r, L.T("Temperaturen · Balken = jetzt, Strich = Max 10 min", "Temperatures · bar = now, tick = 10-min max"));
             if (rows.Count == 0)
             {
-                TextRenderer.DrawText(g, L.T("Keine Temperatursensoren.", "No temperature sensors."), fBody, c.Location, Dim);
+                Txt(g, L.T("Keine Temperatursensoren.", "No temperature sensors."), fBody, c.Location, Dim);
                 return;
             }
             int rowH = Math.Max(26, Math.Min(40, c.Height / rows.Count));
@@ -396,8 +449,8 @@ namespace PowerTray
                 if (y + rowH > c.Bottom + 4) break;
                 float v = t.Value ?? t.Lo;
                 Color col = WarnColor(v, t.Warn, t.Hi - t.Lo);
-                TextRenderer.DrawText(g, t.Label, fBold, new Rectangle(c.X, y + 2, labelW, 18), Ink, TextFormatFlags.EndEllipsis);
-                if (t.Sub != null) TextRenderer.DrawText(g, t.Sub, fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
+                Txt(g, t.Label, fBold, new Rectangle(c.X, y + 2, labelW, 18), Ink, TextFormatFlags.EndEllipsis);
+                if (t.Sub != null) Txt(g, t.Sub, fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
                 var bar = new Rectangle(c.X + labelW, y + 6, c.Width - labelW - 44, 12);
                 Func<float, float> X = x => bar.X + bar.Width * Math.Max(0, Math.Min(1, (x - t.Lo) / (t.Hi - t.Lo)));
                 using (var b = new SolidBrush(Line)) g.FillRectangle(b, bar);
@@ -407,7 +460,7 @@ namespace PowerTray
                 float max = v;
                 foreach (var s in app.Samples) { float? x; if (s.T >= since && s.Temps.TryGetValue(t.Key, out x) && x.HasValue && x.Value > max) max = x.Value; }
                 if (max > v + 0.5f) using (var pen = new Pen(Ink, 2f)) g.DrawLine(pen, X(max), bar.Y - 4, X(max), bar.Bottom + 4);
-                TextRenderer.DrawText(g, N(t.Value) + "°", fNumM, new Rectangle(bar.Right + 2, y + 2, 42, 18), col, TextFormatFlags.Right);
+                Txt(g, N(t.Value) + "°", fNumM, new Rectangle(bar.Right + 2, y + 2, 42, 18), col, TextFormatFlags.Right);
                 y += rowH;
             }
         }
@@ -440,11 +493,11 @@ namespace PowerTray
                 var cur = b.Current;
                 int el = b.ElapsedSeconds, tot = Math.Max(1, b.TotalSeconds);
                 string tt = (el / 60) + ":" + (el % 60).ToString("00") + " / " + (tot / 60) + ":" + (tot % 60).ToString("00");
-                int tw = TextRenderer.MeasureText(tt, fNumS).Width;
+                int tw = Measure(tt, fNumS).Width;
                 var pb = new Rectangle(c.X, y + 5, c.Width - tw - 8, 6);
                 using (var br = new SolidBrush(Line)) g.FillRectangle(br, pb);
                 using (var br = new SolidBrush(Good)) g.FillRectangle(br, pb.X, pb.Y, pb.Width * Math.Min(1f, el / (float)tot), pb.Height);
-                TextRenderer.DrawText(g, tt, fNumS, new Point(c.Right - tw, y), Muted);
+                Txt(g, tt, fNumS, new Point(c.Right - tw, y), Muted);
                 y += 22;
             }
             int labelW = Math.Min(118, c.Width / 3);
@@ -454,10 +507,10 @@ namespace PowerTray
                 if (p.Key == "cool" || y + 34 > c.Bottom + 4) continue;
                 bool live = b.Running && p == b.Current;
                 if (live) p.Compute();
-                if (p.Avg.Count == 0 && b.Running) { TextRenderer.DrawText(g, p.Name, fBold, new Point(c.X, y + 2), Dim); y += 34; continue; }
+                if (p.Avg.Count == 0 && b.Running) { Txt(g, p.Name, fBold, new Point(c.X, y + 2), Dim); y += 34; continue; }
                 if (p.Avg.Count == 0) continue;
-                TextRenderer.DrawText(g, (live ? "▶ " : "") + p.Name, fBold, new Rectangle(c.X, y + 1, labelW, 18), live ? Good : Ink, TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, N(p.A("cpuW")) + " / " + N(p.A("gpuW")) + " W", fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
+                Txt(g, (live ? "▶ " : "") + p.Name, fBold, new Rectangle(c.X, y + 1, labelW, 18), live ? Good : Ink, TextFormatFlags.EndEllipsis);
+                Txt(g, N(p.A("cpuW")) + " / " + N(p.A("gpuW")) + " W", fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
                 BenchPhase prev = b.Previous != null ? b.Previous.FirstOrDefault(x => x.Key == p.Key) : null;
                 string[] keys = { "cpuC", "gpuHot" };
                 float[] warn = { 90, 100 };
@@ -474,13 +527,13 @@ namespace PowerTray
                     if (pv.HasValue) using (var pen = new Pen(Muted, 2f)) g.DrawLine(pen, X(pv.Value), bar.Y - 3, X(pv.Value), bar.Bottom + 3);
                 }
                 string vals = p.Hot ? L.T("zu heiß", "too hot") : N(p.A("cpuC")) + "° / " + N(p.A("gpuHot")) + "°";
-                TextRenderer.DrawText(g, vals, fNumS, new Rectangle(c.Right - 88, y + 6, 88, 16), p.Hot ? Hot : Ink, TextFormatFlags.Right);
+                Txt(g, vals, fNumS, new Rectangle(c.Right - 88, y + 6, 88, 16), p.Hot ? Hot : Ink, TextFormatFlags.Right);
                 y += 34;
             }
             string foot = b.Error != null ? "⚠ " + b.Error
                 : L.T("oben CPU, unten GPU-Hotspot · hell = Max · grau = vorher", "top CPU, bottom GPU hotspot · light = max · grey = before");
             if (y + 16 <= c.Bottom + 6)
-                TextRenderer.DrawText(g, foot, fBody, new Rectangle(c.X, y, c.Width, 16), b.Error != null ? Warm : Dim, TextFormatFlags.EndEllipsis);
+                Txt(g, foot, fBody, new Rectangle(c.X, y, c.Width, 16), b.Error != null ? Warm : Dim, TextFormatFlags.EndEllipsis);
         }
 
         // ================================================================ Lüftergruppen: Kurven überlagert
@@ -491,7 +544,7 @@ namespace PowerTray
             if (groups.Count == 0)
             {
                 Rectangle c0 = PanelBox(g, r, L.T("Lüfterkurven", "Fan curves"));
-                TextRenderer.DrawText(g, L.T("Keine FanControl-Konfiguration geladen.", "No FanControl configuration loaded."), fBody, c0.Location, Dim);
+                Txt(g, L.T("Keine FanControl-Konfiguration geladen.", "No FanControl configuration loaded."), fBody, c0.Location, Dim);
                 return;
             }
             if (compact || r.Height < 170) { DrawGroupBars(g, r, groups); return; }
@@ -505,7 +558,7 @@ namespace PowerTray
         // Verlauf 10 min: jede Einzelkurve dünn, tatsächliche Drehzahl dick. Die aktuell höchste Kurve ist markiert.
         void DrawGroupChart(Graphics g, Rectangle r, FanGroup grp)
         {
-            string head = grp.Label + (grp.Count > 1 ? " · " + grp.Count + "×" : "") + (grp.Case ? (grp.Intake ? L.T(" · rein", " · in") : L.T(" · raus", " · out")) : "");
+            string head = grp.Label + (grp.Count > 1 ? " · " + grp.Count + "×" : "") + (grp.Case ? (grp.Intake ? L.T(" · rein", " · in") : L.T(" · raus", " · out")) : "") + (grp.Mix == MixKind.Average ? L.T(" · Ø der Kurven", " · avg of curves") : "");
             Rectangle c = PanelBox(g, r, head);
             var legendH = Math.Min(grp.Demands.Count, 4) * 16 + 4;
             var plot = new Rectangle(c.X + 26, c.Y + 2, c.Width - 26, Math.Max(30, c.Height - legendH - 6));
@@ -514,14 +567,13 @@ namespace PowerTray
                 {
                     int y = plot.Bottom - plot.Height * pct / 100;
                     g.DrawLine(pen, plot.X, y, plot.Right, y);
-                    TextRenderer.DrawText(g, pct.ToString(), fNumS, new Rectangle(c.X - 4, y - 7, 26, 14), Dim, TextFormatFlags.Right);
+                    Txt(g, pct.ToString(), fNumS, new Rectangle(c.X - 4, y - 7, 26, 14), Dim, TextFormatFlags.Right);
                 }
             DateTime t1 = DateTime.Now, t0 = t1.AddMinutes(-10);
             var s = app.Samples.Where(x => x.T >= t0).ToList();
             Func<DateTime, float> X = t => plot.X + (float)((t - t0).TotalSeconds / 600.0 * plot.Width);
             Func<float, float> Y = v => plot.Bottom - Math.Max(0, Math.Min(100, v)) / 100f * plot.Height;
 
-            float? best = grp.Demands.Where(d => d.Value.HasValue).Select(d => d.Value).DefaultIfEmpty(null).Max();
             for (int i = 0; i < grp.Demands.Count; i++)
             {
                 string key = grp.Id + "/" + grp.Demands[i].Key.Name;
@@ -530,21 +582,21 @@ namespace PowerTray
             }
             Line_(g, s, x => { float? v; return x.Fan.TryGetValue(grp.Id, out v) ? v : null; }, X, Y, Ink, 2.6f);
 
-            // Legende mit aktuellem Wert; die bestimmende Kurve (Maximum) fett + ◀
+            // Legende: die vier höchsten Kurven; die bestimmende fett + ◀
             int ly = plot.Bottom + 6;
-            for (int i = 0; i < Math.Min(grp.Demands.Count, 4); i++)
+            foreach (int i in Enumerable.Range(0, grp.Demands.Count).OrderByDescending(k => grp.Demands[k].Value ?? -1).Take(4))
             {
                 var d = grp.Demands[i];
                 Color col = Series[i % Series.Length];
-                bool win = d.Value.HasValue && best.HasValue && Math.Abs(d.Value.Value - best.Value) < 0.05f;
+                bool win = grp.Decides(d.Value);
                 using (var b = new SolidBrush(col)) g.FillRectangle(b, c.X, ly + 6, 10, 3);
-                TextRenderer.DrawText(g, d.Key.Name, win ? fBold : fBody, new Rectangle(c.X + 14, ly, c.Width - 70, 16), win ? Ink : Muted, TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, N(d.Value) + " %" + (win ? " ◀" : ""), fNumS, new Rectangle(c.Right - 60, ly + 1, 60, 16), win ? Ink : Muted, TextFormatFlags.Right);
+                Txt(g, d.Key.Name, win ? fBold : fBody, new Rectangle(c.X + 14, ly, c.Width - 70, 16), win ? Ink : Muted, TextFormatFlags.EndEllipsis);
+                Txt(g, N(d.Value) + " %" + (win ? " ◀" : ""), fNumS, new Rectangle(c.Right - 60, ly + 1, 60, 16), win ? Ink : Muted, TextFormatFlags.Right);
                 ly += 16;
             }
             string actual = N(grp.Percent) + " %";
-            var asz = TextRenderer.MeasureText(actual, fNumM);
-            TextRenderer.DrawText(g, actual, fNumM, new Point(r.Right - 12 - asz.Width, r.Y + 6), Ink);
+            var asz = Measure(actual, fNumM);
+            Txt(g, actual, fNumM, new Point(r.Right - 12 - asz.Width, r.Y + 6), Ink);
         }
 
         static void Line_(Graphics g, List<Sample> s, Func<Sample, float?> v, Func<DateTime, float> X, Func<float, float> Y, Color c, float w)
@@ -575,7 +627,7 @@ namespace PowerTray
                     double ratio = outA > 0 ? inA / outA : 9;
                     string s = (ratio > 1.05 ? L.T("Überdruck", "Positive") : ratio < 0.95 ? L.T("Unterdruck", "Negative") : L.T("ausgeglichen", "balanced"))
                                + " " + (inA / 1000).ToString("0.0") + "k:" + (outA / 1000).ToString("0.0") + "k";
-                    TextRenderer.DrawText(g, s, fTitle, new Rectangle(r.X + 12, r.Y + 8, r.Width - 24, 16), ratio > 1.05 ? Good : ratio < 0.95 ? Warm : Muted, TextFormatFlags.Right);
+                    Txt(g, s, fTitle, new Rectangle(r.X + 12, r.Y + 8, r.Width - 24, 16), ratio > 1.05 ? Good : ratio < 0.95 ? Warm : Muted, TextFormatFlags.Right);
                 }
             }
             int rowH = Math.Max(28, Math.Min(40, c.Height / Math.Max(1, groups.Count)));
@@ -583,22 +635,21 @@ namespace PowerTray
             foreach (var grp in groups)
             {
                 if (y + rowH > c.Bottom + 4) break;
-                TextRenderer.DrawText(g, grp.Label, fBold, new Rectangle(c.X, y + 2, labelW, 18), Ink, TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, N(grp.Rpm) + " rpm", fNumS, new Point(c.X, y + 17), Muted);
+                Txt(g, grp.Label, fBold, new Rectangle(c.X, y + 2, labelW, 18), Ink, TextFormatFlags.EndEllipsis);
+                Txt(g, N(grp.Rpm) + " rpm", fNumS, new Point(c.X, y + 17), Muted);
                 var bar = new Rectangle(c.X + labelW, y + 6, c.Width - labelW - 44, 12);
                 using (var b = new SolidBrush(Line)) g.FillRectangle(b, bar);
                 float pct = grp.Percent ?? 0;
                 using (var b = new SolidBrush(Mix(Air, Warm, (pct - 40) / 60f))) g.FillRectangle(b, bar.X, bar.Y, bar.Width * pct / 100f, bar.Height);
-                float? best = grp.Demands.Where(d => d.Value.HasValue).Select(d => d.Value).DefaultIfEmpty(null).Max();
                 for (int i = 0; i < grp.Demands.Count; i++)
                 {
                     var d = grp.Demands[i];
                     if (!d.Value.HasValue) continue;
                     float x = bar.X + bar.Width * Math.Max(0, Math.Min(100, d.Value.Value)) / 100f;
-                    bool win = best.HasValue && Math.Abs(d.Value.Value - best.Value) < 0.05f;
+                    bool win = grp.Decides(d.Value);
                     using (var pen = new Pen(Series[i % Series.Length], win ? 3f : 2f)) g.DrawLine(pen, x, bar.Y - 4, x, bar.Bottom + 4);
                 }
-                TextRenderer.DrawText(g, N(grp.Percent) + "%", fNumS, new Rectangle(bar.Right + 4, y + 4, 40, 16), Ink, TextFormatFlags.Right);
+                Txt(g, N(grp.Percent) + "%", fNumS, new Rectangle(bar.Right + 4, y + 4, 40, 16), Ink, TextFormatFlags.Right);
                 y += rowH;
             }
         }
@@ -658,27 +709,27 @@ namespace PowerTray
             {
                 if (x.Profile)
                 {
-                    TextRenderer.DrawText(g, "▶ " + x.Name, fBold, new Rectangle(c.X, y + 2, labelW, 16), Good, TextFormatFlags.EndEllipsis);
-                    TextRenderer.DrawText(g, x.Sub, fNumS, new Rectangle(c.X, y + 17, labelW + 60, 14), Muted, TextFormatFlags.EndEllipsis);
+                    Txt(g, "▶ " + x.Name, fBold, new Rectangle(c.X, y + 2, labelW, 16), Good, TextFormatFlags.EndEllipsis);
+                    Txt(g, x.Sub, fNumS, new Rectangle(c.X, y + 17, labelW + 60, 14), Muted, TextFormatFlags.EndEllipsis);
                 }
                 else
                 {
-                    TextRenderer.DrawText(g, "CPU " + x.CpuFan + "%", fBold, new Point(c.X, y + 2), Ink);
-                    TextRenderer.DrawText(g, L.T("Gehäuse ", "Case ") + x.CaseFan + "%", fNumS, new Point(c.X, y + 17), Muted);
+                    Txt(g, "CPU " + x.CpuFan + "%", fBold, new Point(c.X, y + 2), Ink);
+                    Txt(g, L.T("Gehäuse ", "Case ") + x.CaseFan + "%", fNumS, new Point(c.X, y + 17), Muted);
                 }
                 var bar = new Rectangle(axis.X, y + 7, axis.Width, 14);
                 using (var b = new SolidBrush(Line)) g.FillRectangle(b, bar);
                 float v = x.Hot ? hi : (float)(x.C ?? lo);
                 float f = (v - lo) / (hi - lo);
                 using (var b = new SolidBrush(x.Hot ? Hot : TempColor(v))) g.FillRectangle(b, bar.X, bar.Y, bar.Width * Math.Max(0, Math.Min(1, f)), bar.Height);
-                TextRenderer.DrawText(g, x.Hot ? "≥ 90 °C" : v.ToString("0") + " °C", fNumS, new Rectangle(bar.Right + 4, y + 6, 50, 16), Ink);
+                Txt(g, x.Hot ? "≥ 90 °C" : v.ToString("0") + " °C", fNumS, new Rectangle(bar.Right + 4, y + 6, 50, 16), Ink);
                 y += rowH;
             }
             // Achse
             for (int t = 40; t <= 100; t += 20)
             {
                 int x = axis.X + (int)(axis.Width * (t - lo) / (hi - lo));
-                TextRenderer.DrawText(g, t.ToString(), fNumS, new Point(x - 8, y + 2), Dim);
+                Txt(g, t.ToString(), fNumS, new Point(x - 8, y + 2), Dim);
             }
         }
 

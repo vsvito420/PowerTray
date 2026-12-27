@@ -24,10 +24,12 @@ UI is German or English depending on your Windows language.*
   Sicherheitsgrenzen und Vorher/Nachher-Vergleich. Keine zusätzliche Software (GPU-Last per WebGL in Edge).
 - **Spiel beenden:** hängt ein Steam-Spiel, beendet ein Knopf im Dashboard bzw. Tray-Menü alle Prozesse aus `steamapps\common`.
 - **Beliebige Gehäuse-Layouts** inkl. AIO; Werkzeuge zum Erkennen der Lüfter, Messen und Erzeugen der Profile (für KI-Agenten gebaut).
+- **Einstellungsfenster** (Tray-Menü → *Einstellungen …*): Profile, Automatik, Lüfter und Sensoren zum Anklicken, keine Handarbeit
+  in der INI. Der Reiter **Status** prüft die ganze Kette von Windows über FanControl bis zu den Sensoren und sagt, was fehlt.
 - Profile aus Energieplan + [FanControl](https://getfancontrol.com)-Konfiguration, beliebig viele (bis 9)
 - Mausrad über dem Icon, Klick öffnet das Menü; das Icon zeigt das aktive Profil als Balken
 - Wird der Plan woanders gewechselt (Windows-Einstellungen, Spiel-Launcher), zieht PowerTray die Lüfterkurve nach
-- Wächter: startet FanControl neu, falls es abstürzt
+- Wächter: startet FanControl neu, falls es abstürzt, und meldet sich, wenn FanControl keine Sensordaten mehr liefert
 - Richtet sich beim ersten Start selbst ein (Profile aus vorhandenen Energieplänen, FanControl wird automatisch gefunden)
 - Läuft auch ohne FanControl (dann nur Energiepläne)
 - Plugin **WattSensors**: CPU-Watt (Intel/AMD über Windows Energy Meter), GPU-Watt (AMD und NVIDIA), CPU+GPU-Summe, geglättet
@@ -37,6 +39,9 @@ UI is German or English depending on your Windows language.*
 
 1. [Release-ZIP](../../releases/latest) herunterladen und entpacken
 2. `install.cmd` doppelklicken
+
+Beim ersten Start öffnet sich das Einstellungsfenster. Dort jedem Profil ein in FanControl gespeichertes Lüfterprofil zuordnen, fertig.
+Ist PowerTray schon installiert, aktualisiert derselbe Installer die vorhandene Installation und behält die Einstellungen.
 
 Der Installer kopiert PowerTray nach `%LOCALAPPDATA%\Programs\PowerTray`, richtet den Autostart ein, bietet die
 Installation von FanControl (über winget) an und legt das Plugin in den FanControl-Plugin-Ordner (einmal UAC bestätigen).
@@ -56,7 +61,10 @@ eine Schritt-für-Schritt-Anleitung für KI-Agenten.
 
 ## Einstellungen
 
-`PowerTray.ini` (Tray-Menü → *Einstellungen bearbeiten*):
+![Einstellungen](docs/settings.png)
+
+Alles Übliche steht im Einstellungsfenster. Dahinter liegt die `PowerTray.ini` neben der EXE (*Allgemein → INI-Datei*), Kommentare darin
+bleiben beim Speichern erhalten:
 
 ```ini
 [Profil1]
@@ -86,11 +94,23 @@ Luefter4=Hinten|Fan #3|1|raus
 Luefter5=GPU|Control 1 - AMD Radeon RX 7900 XTX|1
 ```
 
+Befehle für Skripte, Hotkeys oder Stream Deck: `PowerTray.exe --profile=Leise`, `--dashboard`, `--settings` (gehen an das laufende PowerTray).
+
 Plugin: `FanControl.WattSensors.ini` im FanControl-Plugin-Ordner (`CpuMaxWatt`, `GpuMaxWatt`, `SmoothingSeconds`,
 `GpuPowerSensorIndex`). Details in [AGENTS.md](AGENTS.md#3-plugin-anpassen).
 
 Jedes Gehäuse-Layout geht: Front, Top, Boden, Seite, Rückseite, AIO-Radiatoren, beliebige Richtungen und mehrere Gruppen
 pro Position. Beispiele und der komplette Ablauf stehen in [AGENTS.md](AGENTS.md#5-gehäuse-layout-erfassen).
+
+## Wenn etwas nicht geht
+
+1. Tray-Menü → *Status prüfen …* zeigt die Ursache in Klartext, *Bericht kopieren* macht daraus einen Text für ein Issue.
+2. Protokoll: `%ProgramData%\PowerTray\powertray.log` (jeder Profilwechsel mit Grund, alle Fehler).
+3. **FanControl findet nach einem Update auf V290 oder neuer keine Sensoren** („Close all computer sessions …“): Das WattSensors-Plugin
+   ist zu alt. `install.ps1 -Component Plugin` ausführen.
+
+Getestet auf Intel + AMD-Grafikkarte unter Windows 11. NVIDIA-Karten und Ryzen-CPUs sind eingebaut, aber auf echter Hardware noch
+ungetestet – Rückmeldungen willkommen.
 
 ## Werkzeuge (`tools\`)
 
@@ -109,7 +129,7 @@ Alle brauchen das WattSensors-Plugin mit `LiveDaten=1` und stellen am Ende das v
 powershell -File build.ps1
 ```
 
-Nutzt den in Windows enthaltenen C#-Compiler. Für das Plugin muss FanControl installiert sein (`FanControl.Plugins.dll`).
+Tests: `powershell -File tests\run.ps1`. Nutzt den in Windows enthaltenen C#-Compiler. Für das Plugin muss FanControl installiert sein (`FanControl.Plugins.dll`).
 
 ## Lizenz
 

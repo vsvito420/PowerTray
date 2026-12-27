@@ -10,16 +10,23 @@ Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'PowerTray.lnk
 Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'PowerTray Dashboard.lnk') -Force
 Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PowerTray' -Recurse -Force
 Start-Sleep -Milliseconds 500
-if ($KeepSettings) { Get-ChildItem $appDir -Exclude PowerTray.ini | Remove-Item -Force } else { Remove-Item $appDir -Recurse -Force }
+# Nur eigene Dateien löschen: der Ordner ist frei wählbar und kann auch andere Dinge enthalten.
+$own = 'PowerTray.exe', 'PowerTray.exe.alt', 'uninstall.ps1'
+if (-not $KeepSettings) { $own += 'PowerTray.ini' }
+foreach ($f in $own) { Remove-Item -LiteralPath (Join-Path $appDir $f) -Force }
+if (-not (Get-ChildItem $appDir -Force)) { Remove-Item $appDir -Force }
 
 foreach ($d in "${env:ProgramFiles(x86)}\FanControl", "$env:ProgramFiles\FanControl", "$env:LOCALAPPDATA\Programs\FanControl") {
     $dll = Join-Path $d 'Plugins\FanControl.WattSensors.dll'
     if (Test-Path $dll) {
-        $running = Get-Process FanControl
-        $running | Stop-Process -Force; Start-Sleep 1
-        Remove-Item $dll -Force
-        if (Test-Path $dll) { Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile', '-Command', "Remove-Item '$dll' -Force" }
-        if ($running) { Start-Process (Join-Path $d 'FanControl.exe') -ArgumentList '-m' -WorkingDirectory $d }
+        # FanControl läuft meist als Administrator und sperrt die DLL -> alles in einem Schritt mit Adminrechten
+        $d1 = $dll -replace "'", "''"; $d2 = $d -replace "'", "''"
+        $start = if (Get-Process FanControl) { "Start-Process '$d2\FanControl.exe' -ArgumentList '-m' -WorkingDirectory '$d2'" } else { '' }
+        $steps = "Get-Process FanControl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Remove-Item -LiteralPath '$d1' -Force; $start"
+        $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($steps))
+$p = Start-Process powershell.exe -Verb RunAs -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $enc   # kein -Wait: das würde auch auf FanControl warten
+        [void]$p.WaitForExit(60000)
+        if (Test-Path $dll) { Write-Warning "Plugin konnte nicht entfernt werden: $dll" }
     }
 }
 Write-Host 'PowerTray wurde entfernt.' -ForegroundColor Green

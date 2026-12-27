@@ -70,7 +70,8 @@ Höchstleistung, ggf. Ultimative Leistung). Prüfe die Datei:
   `powercfg -duplicatescheme 381b4222-f694-41f0-9685-ff5bb260df2e` und mit `powercfg /changename <GUID> "Leise"` benennen.
 - Optional (nur nach Rückfrage): im leisen Plan den CPU-Turbo abschalten:
   `powercfg /setacvalueindex <GUID> SUB_PROCESSOR PROCTHROTTLEMAX 99` – rückgängig mit `100`.
-- Nach Änderungen: Tray-Menü → „Einstellungen neu laden“.
+- Nach Änderungen an der Datei: PowerTray neu starten (`schtasks /Run /TN PowerTray` nach dem Beenden) oder gleich das
+  Einstellungsfenster benutzen (`PowerTray.exe --settings`), das speichert und sofort übernimmt.
 
 ### 5. Gehäuse-Layout erfassen
 
@@ -175,8 +176,10 @@ Vor jedem Test den Nutzer fragen (laut, CPU-Last). Ab 90 °C bricht jedes Werkze
   Steam-Apps, die dauerhaft laufen und kein Spiel sind, in `SteamIgnorieren=` (AppID aus `HKCU\Software\Valve\Steam\RunningAppID`).
 ### 7. Abschluss prüfen
 
+- Tray-Menü → „Status prüfen …“ muss ohne ⚠ sein („Bericht kopieren“ liefert den Text). Protokoll: `%ProgramData%\PowerTray\powertray.log`.
+- Profilwechsel testen: `PowerTray.exe --profile=<Name>` schaltet Energieplan und Lüfterprofil des laufenden PowerTray um.
 - Mausrad über dem Tray-Icon: Energieplan (`powercfg /getactivescheme`) und FanControl-Konfiguration wechseln.
-- Autostart: `schtasks /Query /TN PowerTray` findet die Aufgabe (Tray-Menü → Autostart zeigt PowerTray und FanControl);
+- Autostart: `schtasks /Query /TN PowerTray` findet die Aufgabe (Einstellungen → Allgemein);
   in FanControl „Mit Windows starten“ aktiv (Aufgabe `FanControl`).
 - **Wichtig für Agenten in paketierten Apps (z. B. Claude Desktop):** Prozesse aus so einer App schreiben `%LOCALAPPDATA%`,
   `%APPDATA%` und `HKCU` in einen privaten Container (`%LOCALAPPDATA%\Packages\<App>\LocalCache`). Eine von dort ausgeführte
@@ -188,5 +191,8 @@ Vor jedem Test den Nutzer fragen (laut, CPU-Last). Ab 90 °C bricht jedes Werkze
 ## Entwicklung
 
 - Bauen: `powershell -File build.ps1` → `bin\` und `dist\PowerTray-Setup.zip`. Kein NuGet, kein SDK.
+- Testen: `powershell -File tests\run.ps1` (Sekunden, ohne Framework). Neue Logik dort mit abdecken.
+- Aufbau von `src\PowerTray`: steht im Kopf von `PowerTray.cs`. Fehler nie still schlucken, sondern `Log.Error`.
+- FanControl ab V290: Das Plugin darf seine Hardware-Sitzung erst öffnen, wenn FanControl fertig gestartet ist (`LiveBridge`, 10 s).
 - Code muss mit dem C#-5-Compiler aus .NET Framework 4 kompilieren (keine `$"..."`, kein `?.`, keine `out var`).
 - UI-Texte zweisprachig über `L.T("deutsch", "english")`.

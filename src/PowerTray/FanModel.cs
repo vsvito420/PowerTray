@@ -16,54 +16,80 @@ namespace PowerTray
 {
     class LiveData
     {
-        static readonly string Path_ = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PowerTray", "live.json");
+        const int MaxAgeSeconds = 15;
         static readonly Regex SensorRx = new Regex("\\{\"id\":\"(?<id>[^\"]*)\",\"n\":\"(?<n>[^\"]*)\",\"k\":\"(?<k>[^\"]*)\",\"v\":(?<v>-?[0-9.]+)\\}");
-        static readonly Regex HwRx = new Regex("\"name\":\"(?<n>[^\"]*)\",\"type\":\"(?<t>[^\"]*)\"");
 
-        public readonly Dictionary<string, double> Values = new Dictionary<string, double>();
-        public readonly Dictionary<string, string> Names = new Dictionary<string, string>();
-        public string BoardName;
+        public class Sensor { public string Id, Name, Kind; public double Value; }
+
+        readonly string path;
+        public readonly Dictionary<string, Sensor> Sensors = new Dictionary<string, Sensor>();
         public bool Fresh;
+
+        public LiveData() : this(Path.Combine(Files.DataDir, "live.json")) { }
+        public LiveData(string path) { this.path = path; }
 
         public void Read()
         {
-            Fresh = false;
             try
             {
-                var fi = new FileInfo(Path_);
-                if (!fi.Exists || (DateTime.Now - fi.LastWriteTime).TotalSeconds > 15) return;
-                string s;
-                using (var fs = new FileStream(Path_, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var r = new StreamReader(fs)) s = r.ReadToEnd();
-                Values.Clear();
-                foreach (Match m in SensorRx.Matches(s))
-                {
-                    Values[m.Groups["id"].Value] = double.Parse(m.Groups["v"].Value, CultureInfo.InvariantCulture);
-                    Names[m.Groups["id"].Value] = m.Groups["n"].Value;
-                }
-                foreach (Match m in HwRx.Matches(s)) if (m.Groups["t"].Value == "Motherboard") BoardName = m.Groups["n"].Value;
-                Fresh = Values.Count > 0;
+                var fi = new FileInfo(path);
+                if (fi.Exists && (DateTime.Now - fi.LastWriteTime).TotalSeconds <= MaxAgeSeconds) { Parse(Files.ReadShared(path)); lastGood = DateTime.Now; return; }
             }
-            catch { }
+            catch (IOException) { }   // wird gerade ersetzt -> nächster Takt
+            catch (UnauthorizedAccessException) { }
+            // Alte Werte nie als aktuell ausgeben: daran hängt u. a. die Überhitzungs-Abschaltung im Benchmark.
+            if ((DateTime.Now - lastGood).TotalSeconds > MaxAgeSeconds) { Sensors.Clear(); Fresh = false; }
+        }
+        DateTime lastGood = DateTime.MinValue;
+
+        public void Parse(string json)
+        {
+            var found = SensorRx.Matches(json);
+            if (found.Count == 0) return;
+            Sensors.Clear();
+            foreach (Match m in found)
+                Sensors[m.Groups["id"].Value] = new Sensor { Id = m.Groups["id"].Value, Name = m.Groups["n"].Value, Kind = m.Groups["k"].Value, Value = double.Parse(m.Groups["v"].Value, CultureInfo.InvariantCulture) };
+            Fresh = true;
         }
 
         /// <summary>FanControl-IDs ("/lpc/nct6797d/fan/3") auf LHM-IDs ("/lpc/nct6797d/0/fan/3") abbilden.</summary>
         public double? Get(string fcId)
         {
             if (string.IsNullOrEmpty(fcId)) return null;
-            double v;
-            if (Values.TryGetValue(fcId, out v)) return v;
+            Sensor s;
+            if (Sensors.TryGetValue(fcId, out s)) return s.Value;
             var m = Regex.Match(fcId, "^(/lpc/[^/]+)/(\\w+/\\d+)$");
-            if (m.Success && Values.TryGetValue(m.Groups[1].Value + "/0/" + m.Groups[2].Value, out v)) return v;
+            return m.Success && Sensors.TryGetValue(m.Groups[1].Value + "/0/" + m.Groups[2].Value, out s) ? (double?)s.Value : null;
+        }
+
+        /// <summary>Umkehrung davon: so steht die ID in FanControl-Konfigurationen und in der INI.</summary>
+        public static string ToFanControlId(string lhmId) { return Regex.Replace(lhmId, "^(/lpc/[^/]+)/0/", "$1/"); }
+
+        static bool IsCpu(Sensor s) { return s.Id.StartsWith("/intelcpu/") || s.Id.StartsWith("/amdcpu/"); }
+
+        double? CpuValue(string kind, params string[] names)
+        {
+            foreach (string n in names)
+                foreach (var s in Sensors.Values)
+                    if (s.Kind == kind && IsCpu(s) && s.Name.StartsWith(n, StringComparison.OrdinalIgnoreCase) && s.Value > 0) return s.Value;
             return null;
         }
+
+        /// <summary>CPU-Temperatur ohne Einstellung finden: Intel "CPU Package", AMD "Core (Tctl/Tdie)".</summary>
+        public float? CpuTemp() { return (float?)CpuValue("Temperature", "CPU Package", "Core (Tctl", "Core (Tdie", "Core Max", "CPU Core Max", "CCD"); }
+
+        /// <summary>CPU-Watt als Ersatz, wenn Windows keinen Energy Meter anbietet.</summary>
+        public float? CpuWatts() { return (float?)CpuValue("Power", "CPU Package", "Package"); }
     }
+
+    /// <summary>Wie FanControl die Kurven einer Mix-Kurve verrechnet (SelectedMixFunction).</summary>
+    enum MixKind { Max = 0, Min = 1, Average = 2, Sum = 3, Subtract = 4 }
 
     class FanCurve
     {
         public string Name, Source;
         public bool IsMix;
-        public int MixFunction;               // 0 Max, 1 Min, 2 Average, 3 Sum, 4 Subtract
+        public MixKind Mix;
         public List<string> Children = new List<string>();
         public List<float[]> Points = new List<float[]>();
 
@@ -91,71 +117,85 @@ namespace PowerTray
     {
         public readonly Dictionary<string, FanCurve> Curves = new Dictionary<string, FanCurve>(StringComparer.OrdinalIgnoreCase);
         public readonly List<FanControlInfo> Controls = new List<FanControlInfo>();
-        public string File_;
+        /// <summary>Zählt bei jeder erfolgreichen Änderung hoch.</summary>
+        public int Version;
+        string file;
         DateTime stamp;
 
-        public static string Find(IEnumerable<string> folders, string name)
-        {
-            if (string.IsNullOrEmpty(name)) return null;
-            if (Path.IsPathRooted(name)) return File.Exists(name) ? name : null;
-            return folders.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
-        }
-
-        /// <summary>Lädt neu, wenn sich Datei oder Zeitstempel geändert haben.</summary>
+        /// <summary>
+        /// Lädt neu, wenn sich Datei oder Zeitstempel geändert haben. Erwischt man die Datei mitten im Speichern, bleibt der alte
+        /// Stand gültig und der nächste Takt versucht es wieder.
+        /// </summary>
         public void Load(string path)
         {
-            if (path == null) { Curves.Clear(); Controls.Clear(); File_ = null; return; }
-            DateTime t = File.GetLastWriteTime(path);
-            if (path == File_ && t == stamp) return;
-            File_ = path; stamp = t;
-            Curves.Clear(); Controls.Clear();
-            try
+            if (path == null)
             {
-                var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                var root = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
-                var fc = root["FanControl"] as Dictionary<string, object>;
-                foreach (var o in (fc["FanCurves"] as System.Collections.ArrayList) ?? new System.Collections.ArrayList())
-                {
-                    var c = o as Dictionary<string, object>;
-                    var curve = new FanCurve { Name = S(c, "Name") };
-                    object v;
-                    if (c.TryGetValue("SelectedFanCurves", out v) && v is System.Collections.ArrayList)
-                    {
-                        curve.IsMix = true;
-                        foreach (var ch in (System.Collections.ArrayList)v) curve.Children.Add(S(ch as Dictionary<string, object>, "Name"));
-                        curve.MixFunction = Convert.ToInt32(c.ContainsKey("SelectedMixFunction") ? c["SelectedMixFunction"] : 0);
-                    }
-                    else
-                    {
-                        if (c.TryGetValue("SelectedTempSource", out v) && v is Dictionary<string, object>) curve.Source = S((Dictionary<string, object>)v, "Identifier");
-                        if (c.TryGetValue("Points", out v) && v is System.Collections.ArrayList)
-                            foreach (var p in (System.Collections.ArrayList)v)
-                            {
-                                string[] xy = Convert.ToString(p).Split(',');
-                                float x, y;
-                                if (xy.Length == 2 && float.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) && float.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y))
-                                    curve.Points.Add(new[] { x, y });
-                            }
-                        curve.Points.Sort((a, b) => a[0].CompareTo(b[0]));
-                    }
-                    if (curve.Name != null) Curves[curve.Name] = curve;
-                }
-                foreach (var o in (fc["Controls"] as System.Collections.ArrayList) ?? new System.Collections.ArrayList())
-                {
-                    var c = o as Dictionary<string, object>;
-                    object sel;
-                    c.TryGetValue("SelectedFanCurve", out sel);
-                    Controls.Add(new FanControlInfo
-                    {
-                        NickName = S(c, "NickName"),
-                        ControlId = S(c, "Identifier"),
-                        CurveName = sel is Dictionary<string, object> ? S((Dictionary<string, object>)sel, "Name") : null,
-                        Enabled = c.ContainsKey("Enable") && Convert.ToBoolean(c["Enable"])
-                    });
-                }
+                if (file != null) { Curves.Clear(); Controls.Clear(); file = null; Version++; }
+                return;
             }
-            catch { }
+            DateTime t = File.GetLastWriteTimeUtc(path);
+            if (path == file && t == stamp) return;
+            try { Parse(Files.ReadShared(path)); }
+            catch (Exception ex) { Log.Error("Lüfterprofil lesen: " + path, ex); return; }
+            file = path; stamp = t;
         }
+
+        public void Parse(string json)
+        {
+            var curves = new List<FanCurve>();
+            var controls = new List<FanControlInfo>();
+            var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+            var root = js.Deserialize<Dictionary<string, object>>(json);
+            var fc = root["FanControl"] as Dictionary<string, object>;
+            foreach (var o in (fc["FanCurves"] as System.Collections.ArrayList) ?? new System.Collections.ArrayList())
+            {
+                var c = o as Dictionary<string, object>;
+                var curve = new FanCurve { Name = S(c, "Name") };
+                object v;
+                if (c.TryGetValue("SelectedFanCurves", out v) && v is System.Collections.ArrayList)
+                {
+                    curve.IsMix = true;
+                    foreach (var ch in (System.Collections.ArrayList)v) curve.Children.Add(S(ch as Dictionary<string, object>, "Name"));
+                    curve.Mix = (MixKind)Convert.ToInt32(c.ContainsKey("SelectedMixFunction") ? c["SelectedMixFunction"] : 0);
+                }
+                else
+                {
+                    if (c.TryGetValue("SelectedTempSource", out v) && v is Dictionary<string, object>) curve.Source = S((Dictionary<string, object>)v, "Identifier");
+                    if (c.TryGetValue("Points", out v) && v is System.Collections.ArrayList)
+                        foreach (var p in (System.Collections.ArrayList)v)
+                        {
+                            string[] xy = Convert.ToString(p).Split(',');
+                            float x, y;
+                            if (xy.Length == 2 && float.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) && float.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y))
+                                curve.Points.Add(new[] { x, y });
+                        }
+                    curve.Points.Sort((a, b) => a[0].CompareTo(b[0]));
+                }
+                if (curve.Name != null) curves.Add(curve);
+            }
+            foreach (var o in (fc["Controls"] as System.Collections.ArrayList) ?? new System.Collections.ArrayList())
+            {
+                var c = o as Dictionary<string, object>;
+                object sel;
+                c.TryGetValue("SelectedFanCurve", out sel);
+                controls.Add(new FanControlInfo
+                {
+                    NickName = S(c, "NickName"),
+                    ControlId = S(c, "Identifier"),
+                    CurveName = sel is Dictionary<string, object> ? S((Dictionary<string, object>)sel, "Name") : null,
+                    Enabled = c.ContainsKey("Enable") && Convert.ToBoolean(c["Enable"])
+                });
+            }
+            Curves.Clear(); Controls.Clear();
+            foreach (var c in curves) Curves[c.Name] = c;
+            Controls.AddRange(controls);
+            Version++;
+        }
+
+        public FanControlInfo Control(string nickName) { return Controls.FirstOrDefault(c => string.Equals(c.NickName, nickName, StringComparison.OrdinalIgnoreCase)); }
+
+        /// <summary>Verrechnung der Kurve, die direkt am Lüfter hängt.</summary>
+        public MixKind MixOf(string curve) { FanCurve c; return curve != null && Curves.TryGetValue(curve, out c) && c.IsMix ? c.Mix : MixKind.Max; }
 
         static string S(Dictionary<string, object> d, string k)
         {
@@ -199,6 +239,15 @@ namespace PowerTray
 
         // Live
         public float? Percent, Rpm;
+        public MixKind Mix;
+
+        /// <summary>Bestimmt diese Kurve gerade allein die Drehzahl? Bei Durchschnitt oder Summe tun das alle zusammen.</summary>
+        public bool Decides(float? v)
+        {
+            if (!v.HasValue || (Mix != MixKind.Max && Mix != MixKind.Min)) return false;
+            var all = Demands.Where(d => d.Value.HasValue).Select(d => d.Value.Value).ToList();
+            return Math.Abs(v.Value - (Mix == MixKind.Max ? all.Max() : all.Min())) < 0.05f;
+        }
         public readonly List<KeyValuePair<FanCurve, float?>> Demands = new List<KeyValuePair<FanCurve, float?>>();
     }
 
@@ -301,7 +350,7 @@ namespace PowerTray
             }
             foreach (var g in list)
             {
-                var c = cfg.Controls.FirstOrDefault(x => string.Equals(x.NickName, g.NickName, StringComparison.OrdinalIgnoreCase));
+                var c = cfg.Control(g.NickName);
                 if (c != null) g.ControlId = c.ControlId;
             }
             return list;
@@ -337,7 +386,7 @@ namespace PowerTray
                     Ram = Math.Round(bytes / (1L << 30)) + " GB" + (speed > 0 ? " · " + speed + " MT/s" : "");
                 }
             }
-            catch { }
+            catch (Exception ex) { Log.Error("Hardware erkennen", ex); }
         }
 
         static string Clean(string s) { return Regex.Replace(Regex.Replace(s.Replace("(R)", "").Replace("(TM)", "").Replace(" CPU", ""), "@.*$", ""), "\\s+", " ").Trim(); }

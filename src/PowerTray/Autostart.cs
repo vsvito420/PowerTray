@@ -69,9 +69,17 @@ namespace PowerTray
             return m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim('"') : null;
         }
 
+        /// <summary>Beim Start: alten Run-Eintrag (bis 1.4) in eine Aufgabe umwandeln und Verknüpfungen auf diese EXE zeigen lassen.</summary>
+        public static void Migrate(string exe)
+        {
+            if (LegacyRunEntry() && !IsOn()) Set(true, exe);
+            FollowExe(exe);
+        }
+
         /// <summary>
         /// Nach dem Verschieben (z. B. nach C:\Tools\PowerTray): Autostart-Aufgabe und Startmenü-Verknüpfungen auf diese EXE
-        /// umbiegen. Nicht aus einem App-Container heraus - dort wären die Verknüpfungen nur virtuell.
+        /// umbiegen. Nicht, solange die alte EXE noch da ist: ein Probelauf aus dem Download-Ordner darf die Installation nicht
+        /// kapern. Und nicht aus einem App-Container heraus - dort wären die Verknüpfungen nur virtuell.
         /// </summary>
         public static void FollowExe(string exe)
         {
@@ -79,9 +87,11 @@ namespace PowerTray
             try
             {
                 string cmd = TaskCommand();
-                if (cmd != null && !string.Equals(cmd, exe, StringComparison.OrdinalIgnoreCase)) Set(true, exe);
+                bool here = string.Equals(cmd, exe, StringComparison.OrdinalIgnoreCase);
+                if (cmd != null && !here && !File.Exists(cmd)) here = Set(true, exe) == null;
+                if (!here) return;
             }
-            catch { }
+            catch (Exception ex) { Log.Error("Autostart", ex); return; }
             try
             {
                 object sh = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));

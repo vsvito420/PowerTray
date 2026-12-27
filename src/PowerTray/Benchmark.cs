@@ -53,7 +53,7 @@ namespace PowerTray
 
     class Benchmark
     {
-        static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PowerTray");
+        static readonly string Dir = Files.DataDir;
         public static readonly string ResultPath = Path.Combine(Dir, "benchmark.json"), PreviousPath = Path.Combine(Dir, "benchmark-vorher.json");
 
         public List<BenchPhase> Phases = new List<BenchPhase>();
@@ -71,6 +71,8 @@ namespace PowerTray
         Process gpu;
         string gpuDir;
         static double sink;
+        int blind;                              // Takte in Folge ohne Temperatur unter Last
+        const int MaxBlind = 5;                 // ~10 s, dann abbrechen
 
         public bool HasResult { get { return !Running && Phases.Count > 0 && Phases.Any(p => p.Avg.Count > 0); } }
         public BenchPhase Current { get { return Running && Index >= 0 && Index < Phases.Count ? Phases[Index] : null; } }
@@ -95,7 +97,7 @@ namespace PowerTray
         {
             if (Running) return;
             Phases = Plan(LoadSeconds);
-            Profile = profile; Error = null; Index = -1; Running = true;
+            Profile = profile; Error = null; Index = -1; Running = true; blind = 0;
             Next();
         }
 
@@ -122,12 +124,19 @@ namespace PowerTray
                 ph.Rows.Add(new KeyValuePair<double, Dictionary<string, float>>(t, row));
                 if (ph.Cpu || ph.Gpu)
                 {
+                    // Ohne Temperatur gibt es keinen Überhitzungsschutz -> dann auch keine Last.
+                    bool seen = (!ph.Cpu || Has(v, "cpuC")) && (!ph.Gpu || Has(v, "gpuHot") || Has(v, "gpuC"));
+                    blind = seen ? 0 : blind + 1;
+                    if (blind >= MaxBlind) { Stop(L.T("Temperatur nicht mehr lesbar, Last beendet", "temperature no longer readable, load stopped")); return; }
                     string why = Over(v, "cpuC", LimitCpu, "CPU") ?? Over(v, "gpuHot", LimitGpu, "GPU Hotspot") ?? Over(v, "vrm", LimitVrm, "VRM");
+                    if (why == null && !Has(v, "gpuHot")) why = Over(v, "gpuC", LimitGpu - 15, "GPU");   // Karten ohne Hotspot-Sensor (NVIDIA)
                     if (why != null) { ph.Hot = true; ph.HotReason = why; SetLoad(false, false); }
                 }
             }
             if (t >= ph.Seconds) Next();
         }
+
+        static bool Has(Dictionary<string, float?> v, string k) { float? x; return v.TryGetValue(k, out x) && x.HasValue; }
 
         static string Over(Dictionary<string, float?> v, string k, float limit, string label)
         {

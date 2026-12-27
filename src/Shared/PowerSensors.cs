@@ -93,10 +93,14 @@ namespace PowerTray.Sensors
                 buf = Marshal.AllocHGlobal(Size);
                 int n;
                 if (ADL2_Adapter_NumberOfAdapters_Get(ctx, out n) != 0) return;
+                // Mehrere AMD-Adapter (Grafikkarte + Grafikeinheit im Ryzen): die mit eigenem Board-Leistungssensor bzw. Lüfter gewinnt.
+                int best = -1;
                 for (int i = 0; i < n; i++)
                 {
                     int act;
-                    if (ADL2_Adapter_Active_Get(ctx, i, out act) == 0 && act != 0 && Query(i)) { adapter = i; break; }
+                    if (ADL2_Adapter_Active_Get(ctx, i, out act) != 0 || act == 0 || !Query(i)) continue;
+                    int score = (Has(BoardPower) ? 2 : 0) + (Has(FanSpeed) ? 1 : 0);
+                    if (score > best) { best = score; adapter = i; }
                 }
             }
             catch (DllNotFoundException) { }
@@ -110,6 +114,10 @@ namespace PowerTray.Sensors
             Marshal.WriteInt32(buf, 0, Size);
             return ADL2_New_QueryPMLogData_Get(ctx, idx, buf) == 0;
         }
+
+        public const int BoardPower = 73, AsicPower = 23, FanSpeed = 14;
+
+        bool Has(int index) { return Marshal.ReadInt32(buf, 4 + index * 8) != 0; }
 
         public float? Sensor(int index)
         {
@@ -180,25 +188,34 @@ namespace PowerTray.Sensors
     {
         AmdPower amd;
         NvidiaPower nv;
-        public int AmdSensorIndex = 73;
+        public int AmdSensorIndex = AmdPower.BoardPower;
 
         public GpuPower()
         {
-            amd = new AmdPower();
-            if (!amd.Ok) nv = new NvidiaPower();
+            nv = new NvidiaPower();
+            if (!nv.Ok) amd = new AmdPower();
         }
 
-        public bool Ok { get { return amd.Ok || (nv != null && nv.Ok); } }
-        public string Source { get { return amd.Ok ? "AMD ADL" : nv != null && nv.Ok ? "NVIDIA NVML" : "n/a"; } }
-        public float? Watts() { return amd.Ok ? amd.Sensor(AmdSensorIndex) : nv != null && nv.Ok ? nv.Watts() : null; }
+        bool IsAmd { get { return amd != null && amd.Ok; } }
+        public bool Ok { get { return nv.Ok || IsAmd; } }
+        public string Source { get { return nv.Ok ? "NVIDIA NVML" : IsAmd ? "AMD ADL" : "n/a"; } }
 
-        // ADL-PMLog-Indizes: 8 Edge, 27 Hotspot, 14 Lüfter-RPM, 15 Lüfter-%, 19 GFX-Auslastung
-        public float? EdgeTemp() { return amd.Ok ? amd.Sensor(8) : nv != null ? nv.Temp() : null; }
-        public float? HotspotTemp() { return amd.Ok ? amd.Sensor(27) : null; }
-        public float? MemTemp() { return amd.Ok ? amd.Sensor(9) : null; }
-        public float? FanRpm() { return amd.Ok ? amd.Sensor(14) : null; }
-        public float? FanPct() { return amd.Ok ? amd.Sensor(15) : nv != null ? nv.FanPct() : null; }
-        public float? Load() { return amd.Ok ? amd.Sensor(19) : nv != null ? nv.Load() : null; }
+        /// <summary>AMD: eingestellter Sensor, sonst Board-Leistung (RX 7000), sonst Chip-Leistung (ältere Karten).</summary>
+        public float? Watts()
+        {
+            if (nv.Ok) return nv.Watts();
+            return Amd(AmdSensorIndex) ?? Amd(AmdPower.BoardPower) ?? Amd(AmdPower.AsicPower);
+        }
+
+        float? Amd(int index) { return IsAmd ? amd.Sensor(index) : null; }
+
+        // ADL-PMLog-Indizes: 8 Edge, 9 Speicher, 27 Hotspot, 14 Lüfter-RPM, 15 Lüfter-%, 19 GFX-Auslastung
+        public float? EdgeTemp() { return nv.Ok ? nv.Temp() : Amd(8); }
+        public float? HotspotTemp() { return Amd(27); }
+        public float? MemTemp() { return Amd(9); }
+        public float? FanRpm() { return Amd(AmdPower.FanSpeed); }
+        public float? FanPct() { return nv.Ok ? nv.FanPct() : Amd(15); }
+        public float? Load() { return nv.Ok ? nv.Load() : Amd(19); }
 
         public void Dispose()
         {
