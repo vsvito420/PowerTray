@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Erzeugt FanControl-Profile (Leise/Ausgewogen/Leistung/Turbo) aus dem Gehäuse-Layout in PowerTray.ini.
   Funktioniert für beliebige Layouts: Front-/Top-/Boden-/Seitenlüfter, AIO-Radiatoren, beliebige Richtungen.
@@ -10,12 +10,13 @@
     Zuluft vorne/seite/oben   : CPU-Watt + GPU-Watt + Gehäuseluft + Notfälle
     Abluft hinten             : CPU-Watt + Gehäuseluft + CPU-Notfall          (direkt hinter dem CPU-Kühler)
     Abluft oben/sonst         : CPU-Watt + Gesamt-Watt + Gehäuseluft + Notfälle
+    Optional (wenn in [Sensoren] gesetzt): VRM -> Abluft hinten/oben, Chipsatz -> Zuluft unten/seite.
   Überdruck: Abluftkurven liegen -Pressure Prozentpunkte unter den Zuluftkurven.
   Watt-Achsen werden auf CpuMaxWatt/GpuMaxWatt aus FanControl.WattSensors.ini skaliert (Referenz 250 W / 400 W).
 
   Eingaben (PowerTray.ini):
     [Gehaeuse]   LuefterN=Position|FanControl-NickName|Anzahl|rein/raus|Radiator
-    [Sensoren]   CpuTemp=, GpuHotspot=, Gehaeuseluft=   (FanControl-Sensor-IDs; fehlende Quellen werden weggelassen)
+    [Sensoren]   CpuTemp=, GpuHotspot=, Gehaeuseluft=, VRM=, Chipsatz=   (FanControl-Sensor-IDs; fehlende Quellen werden weggelassen)
   Vorher wird Configurations\ nach Backup-<Zeit> gesichert. Kalibrierung/Namen kommen aus -Base (userConfig.json).
 .EXAMPLE
   .\Make-FanProfiles.ps1                 # alle Profile neu schreiben
@@ -62,6 +63,8 @@ $S = @{
     CpuTemp = $sens['CpuTemp']
     GpuHot  = $sens['GpuHotspot']
     CaseAir = $sens['Gehaeuseluft']
+    Vrm     = $sens['VRM']        # Board-Sensor am CPU-Sockel / Spannungswandlern (optional)
+    Pch     = $sens['Chipsatz']   # Chipsatz-Sensor, sitzt meist unter/neben der Grafikkarte (optional)
 }
 
 # ---- Layout ----
@@ -87,18 +90,22 @@ $Profiles = [ordered]@{
     Leise      = @{ CpuFan = '40,25', '80,38', '110,52', '130,62', '160,78', '200,92'; CpuCase = '40,18', '80,24', '110,36', '130,46', '160,58', '200,70'
                     GpuCase = '100,18', '200,22', '300,32', '380,42', '450,55'; Total = '150,18', '300,24', '450,36', '650,55'; Air = '33,0', '36,30', '40,55', '45,85', '50,100'
                     CpuHot = '88,0', '93,90', '97,100'; GpuHot = '90,0', '98,70', '105,100'; GpuFan = '140,0', '160,20', '250,26', '330,34', '400,44', '460,56'; GpuFanHot = '85,0', '92,45', '98,75', '104,100'
+                    Vrm = '75,0', '85,60', '95,100'; Pch = '58,0', '65,50', '72,100'
                     Up = 2; Down = 8; StepUp = 6; StepDown = 2 }
     Ausgewogen = @{ CpuFan = '40,30', '80,45', '110,60', '130,70', '160,85', '200,100'; CpuCase = '40,20', '80,30', '110,45', '130,58', '160,70', '200,82'
                     GpuCase = '100,20', '200,26', '300,38', '380,50', '450,65'; Total = '150,20', '300,30', '450,45', '650,65'; Air = '32,0', '35,30', '38,55', '42,85', '46,100'
                     CpuHot = '86,0', '91,90', '95,100'; GpuHot = '88,0', '96,70', '103,100'; GpuFan = '140,0', '160,22', '250,28', '330,38', '400,48', '460,60'; GpuFanHot = '82,0', '90,45', '96,75', '102,100'
+                    Vrm = '72,0', '82,60', '92,100'; Pch = '56,0', '63,50', '70,100'
                     Up = 2; Down = 7; StepUp = 8; StepDown = 2 }
     Leistung   = @{ CpuFan = '40,35', '80,55', '110,72', '130,82', '160,95', '190,100'; CpuCase = '40,25', '80,38', '110,55', '130,68', '160,80', '190,90'
                     GpuCase = '100,25', '200,32', '300,46', '380,60', '450,75'; Total = '150,25', '300,36', '450,55', '650,78'; Air = '32,0', '34,35', '37,60', '40,85', '44,100'
                     CpuHot = '84,0', '89,90', '93,100'; GpuHot = '88,0', '95,75', '100,100'; GpuFan = '130,0', '150,25', '250,32', '330,42', '400,52', '450,62'; GpuFanHot = '80,0', '88,50', '94,75', '100,100'
+                    Vrm = '70,0', '80,65', '90,100'; Pch = '54,0', '61,55', '68,100'
                     Up = 1; Down = 7; StepUp = 10; StepDown = 2 }
     Turbo      = @{ CpuFan = '40,45', '80,70', '110,88', '130,100'; CpuCase = '40,35', '80,55', '110,75', '130,88', '160,100'
                     GpuCase = '100,30', '200,48', '300,70', '380,90', '420,100'; Total = '150,30', '300,50', '450,75', '600,100'; Air = '30,0', '33,45', '36,75', '40,100'
                     CpuHot = '80,0', '86,90', '90,100'; GpuHot = '80,0', '90,80', '96,100'; GpuFan = '100,30', '200,45', '300,62', '380,82', '430,100'; GpuFanHot = '60,0', '70,60', '80,90', '88,100'
+                    Vrm = '65,0', '75,70', '85,100'; Pch = '50,0', '58,60', '65,100'
                     Up = 1; Down = 4; StepUp = 15; StepDown = 4 }
 }
 
@@ -115,14 +122,17 @@ function Lower($points, $by) { $points | ForEach-Object { $x, $y = $_ -split ','
 function Sources($grp) {
     $h = @(); if ($S.CpuTemp) { $h += 'CPU Notfall' }; $gh = @(); if ($S.GpuHot) { $gh += 'GPU Notfall' }
     $air = if ($S.CaseAir) { @(if ($grp.Intake) { 'Gehaeuseluft (Zuluft)' } else { 'Gehaeuseluft (Abluft)' }) } else { @() }
+    $vrm = if ($S.Vrm) { @('VRM (Abluft)') } else { @() }      # Wärme am Sockel/Spannungswandler: Abluft nahe der CPU
+    $pch = if ($S.Pch) { @('Chipsatz (Zuluft)') } else { @() } # Chipsatz unter der Grafikkarte: Zuluft unten/seitlich
     if ($grp.Pos -eq 'CPU' -or $grp.Radiator) { return @('CPU Watt') + $h }
     if ($grp.Pos -eq 'GPU') { return @('GPU-Luefter Watt') + $(if ($S.GpuHot) { 'GPU-Luefter Hotspot' }) }
     if ($grp.Intake) {
-        if ($grp.Pos -eq 'Unten') { return @('GPU Watt (Zuluft)') + $air + $gh }
+        if ($grp.Pos -eq 'Unten') { return @('GPU Watt (Zuluft)') + $air + $pch + $gh }
+        if ($grp.Pos -eq 'Seite') { return @('CPU Watt (Zuluft)', 'GPU Watt (Zuluft)') + $air + $pch + $h + $gh }
         return @('CPU Watt (Zuluft)', 'GPU Watt (Zuluft)') + $air + $h + $gh
     }
-    if ($grp.Pos -eq 'Hinten') { return @('CPU Watt (Abluft)') + $air + $h }
-    return @('CPU Watt (Abluft)', 'Gesamt Watt (Abluft)') + $air + $h + $gh
+    if ($grp.Pos -eq 'Hinten') { return @('CPU Watt (Abluft)') + $air + $vrm + $h }
+    return @('CPU Watt (Abluft)', 'Gesamt Watt (Abluft)') + $air + $vrm + $h + $gh
 }
 function MixName($grp) {
     $n = @{ CPU = 'CPU-Kuehler'; GPU = 'GPU-Luefter' }[$grp.Pos]
@@ -155,6 +165,8 @@ foreach ($pn in $Profiles.Keys) {
         (Graph 'GPU-Luefter Watt'      $S.GpuW   (Scale $p.GpuFan $kg) 0 700 $u $d 5 30)
     )
     if ($S.CaseAir) { $curves += (Graph 'Gehaeuseluft (Zuluft)' $S.CaseAir $p.Air 20 60 3 15 1 2); $curves += (Graph 'Gehaeuseluft (Abluft)' $S.CaseAir (Lower $p.Air $Pressure) 20 60 3 15 1 2) }
+    if ($S.Vrm) { $curves += (Graph 'VRM (Abluft)' $S.Vrm $p.Vrm 20 120 2 $d 2 4) }
+    if ($S.Pch) { $curves += (Graph 'Chipsatz (Zuluft)' $S.Pch $p.Pch 20 100 3 $d 1 3) }
     if ($S.CpuTemp) { $curves += (Graph 'CPU Notfall' $S.CpuTemp $p.CpuHot 20 120 1 $d 2 4) }
     if ($S.GpuHot) { $curves += (Graph 'GPU Notfall' $S.GpuHot $p.GpuHot 20 120 1 $d 2 4); $curves += (Graph 'GPU-Luefter Hotspot' $S.GpuHot $p.GpuFanHot 20 120 1 $d 2 4) }
     $mixes = @{}
