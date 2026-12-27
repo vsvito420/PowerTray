@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Tauscht FanControl.WattSensors.dll gegen die neu gebaute Version aus bin\ (schreibt zusätzlich GPU-Werte in live.json).
   Braucht Adminrechte (Plugins-Ordner unter Program Files). Sichert die alte DLL und stellt sie automatisch wieder her,
@@ -16,7 +16,7 @@ $profileName = try { (Get-Content (Join-Path $fc 'Configurations\CACHE') -Raw | 
 if (-not (Test-Path $new)) { throw "Neue DLL fehlt: $new (erst bauen)" }
 function Restart-FC { Get-Process FanControl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2; Start-Process (Join-Path $fc 'FanControl.exe') -ArgumentList "-c `"$profileName`"" -WorkingDirectory $fc }
 function Wait-Plugin($since) {
-    for ($i = 0; $i -lt 30; $i++) {
+    for ($i = 0; $i -lt 60; $i++) { # LiveBridge öffnet erst ~10 s nach dem Start
         Start-Sleep 1
         $j = try { Get-Content 'C:\ProgramData\PowerTray\live.json' -Raw | ConvertFrom-Json } catch { $null }
         if ($j -and $j.pt -and (Get-Item 'C:\ProgramData\PowerTray\live.json').LastWriteTime -gt $since) { return $true }

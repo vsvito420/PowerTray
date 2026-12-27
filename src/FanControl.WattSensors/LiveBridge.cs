@@ -1,5 +1,7 @@
 // LiveBridge: liest Board- und CPU-Sensoren (Temperaturen, Lüfter-RPM, Lüfter-%) über die LibreHardwareMonitor-
 // Bibliothek, die FanControl ohnehin geladen hat, und schreibt sie alle 2 s nach %ProgramData%\PowerTray\live.json.
+// Die eigene Sitzung wird erst OpenDelaySeconds nach dem ersten Tick geöffnet: FanControl (ab V290/V291) wählt beim Start
+// den Treiber, und das schlägt fehl, solange schon eine Computer-Sitzung offen ist ("Close all computer sessions ...").
 // Nur lesend - es werden keine Lüfter angesteuert. PowerTray (ohne Adminrechte) liest die Datei fürs Dashboard.
 using System;
 using System.Collections;
@@ -13,32 +15,49 @@ namespace FanControl.WattSensors
 {
     class LiveBridge : IDisposable
     {
+        const double OpenDelaySeconds = 10, RetrySeconds = 60;
+        readonly Action<string> log;
         object computer;
-        DateTime last = DateTime.MinValue;
+        DateTime last = DateTime.MinValue, openAt = DateTime.MinValue;
         readonly string path;
         public string Error;
+        bool disposed;
 
-        public LiveBridge()
+        public LiveBridge(Action<string> log)
         {
+            this.log = log;
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PowerTray");
             path = Path.Combine(dir, "live.json");
+            try { Directory.CreateDirectory(dir); } catch (Exception ex) { Error = ex.Message; }
+        }
+
+        void Open()
+        {
+            object c = null;
             try
             {
-                Directory.CreateDirectory(dir);
                 Assembly asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "LibreHardwareMonitorLib");
                 if (asm == null)
                 {
                     string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "LibreHardwareMonitorLib.dll");
                     if (File.Exists(p)) asm = Assembly.LoadFrom(p);
                 }
-                if (asm == null) { Error = "LibreHardwareMonitorLib nicht gefunden"; return; }
+                if (asm == null) throw new FileNotFoundException("LibreHardwareMonitorLib nicht gefunden");
                 Type t = asm.GetType("LibreHardwareMonitor.Hardware.Computer");
-                computer = Activator.CreateInstance(t);
-                t.GetProperty("IsMotherboardEnabled").SetValue(computer, true, null);
-                t.GetProperty("IsCpuEnabled").SetValue(computer, true, null);
-                t.GetMethod("Open", Type.EmptyTypes).Invoke(computer, null);
+                c = Activator.CreateInstance(t);
+                t.GetProperty("IsMotherboardEnabled").SetValue(c, true, null);
+                t.GetProperty("IsCpuEnabled").SetValue(c, true, null);
+                t.GetMethod("Open", Type.EmptyTypes).Invoke(c, null);
+                computer = c;
+                log("LiveBridge: ok");
             }
-            catch (Exception ex) { Error = (ex.InnerException ?? ex).Message; computer = null; }
+            catch (Exception ex)
+            {
+                CloseSession(c); // keine halb offene Sitzung zurücklassen, die FanControl blockieren würde
+                string msg = (ex.InnerException ?? ex).Message;
+                if (msg != Error) log("LiveBridge: " + msg);
+                Error = msg;
+            }
         }
 
         public bool Ok { get { return computer != null; } }
@@ -50,8 +69,18 @@ namespace FanControl.WattSensors
         /// <param name="extra">optional: weiteres JSON-Feld (z. B. "\"pt\":{...}"), wird ans Wurzelobjekt angehängt</param>
         public void Tick(Func<string> extra)
         {
-            if (computer == null || (DateTime.UtcNow - last).TotalSeconds < 2) return;
-            last = DateTime.UtcNow;
+            DateTime now = DateTime.UtcNow;
+            if (disposed) return;
+            if (computer == null)
+            {
+                if (openAt == DateTime.MinValue) openAt = now.AddSeconds(OpenDelaySeconds);
+                if (now < openAt) return;
+                openAt = now.AddSeconds(RetrySeconds);
+                Open();
+                if (computer == null) return;
+            }
+            if ((now - last).TotalSeconds < 2) return;
+            last = now;
             try
             {
                 var sb = new StringBuilder();
@@ -103,9 +132,15 @@ namespace FanControl.WattSensors
             return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
         }
 
+        static void CloseSession(object c)
+        {
+            try { if (c != null) c.GetType().GetMethod("Close").Invoke(c, null); } catch { }
+        }
+
         public void Dispose()
         {
-            try { if (computer != null) computer.GetType().GetMethod("Close").Invoke(computer, null); } catch { }
+            disposed = true;
+            CloseSession(computer);
             computer = null;
         }
     }

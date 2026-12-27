@@ -49,7 +49,7 @@ namespace FanControl.WattSensors
             LoadConfig();
             cpu = new CpuPower();
             gpu = new GpuPower { AmdSensorIndex = gpuSensorIndex };
-            if (liveData) { bridge = new LiveBridge(); Log("LiveBridge: " + (bridge.Ok ? "ok" : bridge.Error)); }
+            if (liveData) bridge = new LiveBridge(Log);
             Log("CPU Energy Meter: " + (cpu.Ok ? "ok" : "n/a") + ", GPU: " + gpu.Source
                 + ", CpuMaxW=" + cpuMax + ", GpuMaxW=" + gpuMax + ", Glättung=" + smoothSec + "s");
         }
