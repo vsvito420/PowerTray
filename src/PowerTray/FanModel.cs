@@ -174,6 +174,14 @@ namespace PowerTray
         }
     }
 
+    /// <summary>Eine Temperaturzeile fürs Dashboard: Wert, Skala (Lo..Hi) und Warnschwelle.</summary>
+    class TempRow
+    {
+        public string Key, Label, Sub;
+        public float? Value;
+        public float Lo, Hi, Warn;
+    }
+
     enum FanPos { Cpu, Unten, Seite, Vorne, Hinten, Oben, Gpu }
 
     class FanGroup

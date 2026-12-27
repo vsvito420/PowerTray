@@ -1,4 +1,4 @@
-﻿// Dashboard: zeigt den PC als Modell - Lüfter mit Live-%/RPM, Wärmequellen, Luftdruck -, die Automatik-Regeln
+// Dashboard: zeigt den PC als Modell - Lüfter mit Live-%/RPM, Wärmequellen, Luftdruck -, die Automatik-Regeln
 // und pro Lüftergruppe, welche FanControl-Kurve gerade wie viel will (Überlagerung, Ergebnis dick).
 // Zwei Layouts: breit, oder schmal/hoch (< 760 px, z. B. am Bildschirmrand angedockt).
 // Ruhig: keine Animationen, Neuzeichnen nur alle 2 s und nur wenn sichtbar. F11 = Vollbild.
@@ -26,7 +26,7 @@ namespace PowerTray
             fBig = new Font("Segoe UI Semibold", 18f), fNum = new Font("Consolas", 18f), fNumS = new Font("Consolas", 9f), fNumM = new Font("Consolas", 11f, FontStyle.Bold);
         bool fullscreen, docked;
         Rectangle restoreBounds;
-        Rectangle killBtn, dockBtn;
+        Rectangle killBtn, dockBtn, benchBtn;
         List<MeasureStep> measure; DateTime measureStamp;
 
         class MeasureStep { public string Name, Sub; public int CpuFan, CaseFan; public double? C, W; public bool Hot, Profile; }
@@ -42,7 +42,7 @@ namespace PowerTray
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.KeyCode == Keys.F11) ToggleFullscreen(); else if (e.KeyCode == Keys.Escape && fullscreen) ToggleFullscreen(); };
             MouseClick += OnClick;
-            MouseMove += (s, e) => Cursor = killBtn.Contains(e.Location) || dockBtn.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
+            MouseMove += (s, e) => Cursor = killBtn.Contains(e.Location) || dockBtn.Contains(e.Location) || benchBtn.Contains(e.Location) ? Cursors.Hand : Cursors.Default;
 
             Rectangle b = app.DashboardBounds;
             if (b.Width > 0 && Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(b))) Bounds = b;
@@ -55,6 +55,7 @@ namespace PowerTray
         {
             if (killBtn.Contains(e.Location)) app.KillGame();
             else if (dockBtn.Contains(e.Location)) ToggleDock();
+            else if (benchBtn.Contains(e.Location)) { if (app.Bench.Running) app.StopBenchmark(); else app.StartBenchmark(); Invalidate(); }
         }
 
         void ToggleFullscreen()
@@ -86,7 +87,7 @@ namespace PowerTray
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Bg);
-            killBtn = dockBtn = Rectangle.Empty;
+            killBtn = dockBtn = benchBtn = Rectangle.Empty;
             LoadMeasure();
             if (ClientSize.Width < 760) PaintNarrow(g); else PaintWide(g);
         }
@@ -102,26 +103,42 @@ namespace PowerTray
             int pcW = Math.Min((int)(mainH * 1.25), (int)((W - 2 * m) * 0.5));
             DrawPc(g, new Rectangle(m, y, pcW, mainH));
             var right = new Rectangle(m + pcW + gap, y, W - 2 * m - pcW - gap, mainH);
-            bool showMeasure = measure != null && measure.Count > 0;
-            int mw = showMeasure ? Math.Max(260, right.Width / 2 - gap / 2) : 0;
-            DrawNow(g, new Rectangle(right.X, right.Y, right.Width - (showMeasure ? mw + gap : 0), right.Height));
-            if (showMeasure) DrawMeasure(g, new Rectangle(right.Right - mw, right.Y, mw, right.Height));
+            bool showBench = app.Bench.Running || app.Bench.HasResult;
+            bool showMeasure = !showBench && measure != null && measure.Count > 0;
+            int mw = showBench || showMeasure ? Math.Max(260, right.Width / 2 - gap / 2) : 0;
+            DrawTemps(g, new Rectangle(right.X, right.Y, right.Width - (mw > 0 ? mw + gap : 0), right.Height));
+            if (showBench) DrawBench(g, new Rectangle(right.Right - mw, right.Y, mw, right.Height));
+            else if (showMeasure) DrawMeasure(g, new Rectangle(right.Right - mw, right.Y, mw, right.Height));
             y += mainH + gap;
 
             DrawGroups(g, new Rectangle(m, y, W - 2 * m, H - y - m), false);
         }
 
+        // Schmal (z. B. ~540 px neben einem anderen Fenster): alles untereinander, Balken statt Diagramme.
+        // Temperaturen, Lüfter und Benchmark haben feste Höhen; das PC-Modell bekommt den Rest (oder entfällt, wenn zu wenig Platz).
         void PaintNarrow(Graphics g)
         {
-            int m = 10, W = ClientSize.Width, H = ClientSize.Height;
+            int m = 10, gap = 8, W = ClientSize.Width, H = ClientSize.Height, w = W - 2 * m;
             int y = m;
-            DrawHeader(g, new Rectangle(m, y, W - 2 * m, 40), true); y += 44;
-            y = DrawRules(g, new Rectangle(m, y, W - 2 * m, 0), true) + 8;
-            int pcH = Math.Min((int)((W - 2 * m) * 0.85), (int)(H * 0.36));
-            DrawPc(g, new Rectangle(m, y, W - 2 * m, pcH)); y += pcH + 8;
-            int nowH = 150;
-            DrawNowCompact(g, new Rectangle(m, y, W - 2 * m, nowH)); y += nowH + 8;
-            DrawGroups(g, new Rectangle(m, y, W - 2 * m, H - y - m), true);
+            DrawHeader(g, new Rectangle(m, y, w, 40), true); y += 44;
+            y = DrawRules(g, new Rectangle(m, y, w, 0), w < 480) + gap;   // ab 480 px nebeneinander, spart ~80 px
+
+            var groups = app.Groups.Where(x => x.Demands.Count > 0 || x.Percent.HasValue).ToList();
+            const int row = 30;
+            int tempsH = 36 + Math.Max(1, app.Temps.Count) * row;
+            int fansH = groups.Count > 0 ? 36 + groups.Count * row : 0;
+            bool bench = app.Bench.Running || app.Bench.HasResult;
+            int benchH = bench ? BenchHeight() : 0;
+            int rest = H - m - y - tempsH - fansH - benchH - gap * ((fansH > 0 ? 1 : 0) + (bench ? 1 : 0) + 1);
+            bool pc = rest >= 300;   // darunter wird das Modell unleserlich; Temperaturen + Lüfter stehen ja als Balken da
+            if (pc)
+            {
+                int pcH = Math.Min(rest, (int)(w * 0.8));
+                DrawPc(g, new Rectangle(m, y, w, pcH)); y += pcH + gap;
+            }
+            DrawTemps(g, new Rectangle(m, y, w, tempsH)); y += tempsH + gap;
+            if (fansH > 0) { DrawGroupBars(g, new Rectangle(m, y, w, fansH), groups, !pc); y += fansH + gap; }
+            if (bench) DrawBench(g, new Rectangle(m, y, w, Math.Max(benchH, H - m - y)));
         }
 
         Rectangle PanelBox(Graphics g, Rectangle r, string title)
@@ -139,7 +156,17 @@ namespace PowerTray
             Profile p = idx >= 0 ? app.Profiles[idx] : null;
             using (var b = new SolidBrush(p != null ? p.Color : Muted)) g.FillEllipse(b, r.X, r.Y + 8, 18, 18);
             string name = p != null ? p.Name : Power.Name(Power.Active());
-            TextRenderer.DrawText(g, name, fBig, new Rectangle(r.X + 26, r.Y, r.Width - 140, 34), Ink, TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, name, fBig, new Rectangle(r.X + 26, r.Y, r.Width - 220, 34), Ink, TextFormatFlags.EndEllipsis);
+
+            // Benchmark-Knopf (Start / Stop)
+            benchBtn = new Rectangle(r.Right - 84 - 96, r.Y + 4, 92, 26);
+            bool run = app.Bench.Running;
+            using (var path = Round(benchBtn, 4))
+            {
+                using (var b = new SolidBrush(run ? Hex("#8B1E1E") : Mix(Panel, Good, 0.15f))) g.FillPath(b, path);
+                using (var pen = new Pen(run ? Hot : Line)) g.DrawPath(pen, path);
+            }
+            TextRenderer.DrawText(g, run ? L.T("■ Stopp", "■ Stop") : "▶ Benchmark", fBold, benchBtn, run ? Color.White : Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 
             // Andock-Knopf
             dockBtn = new Rectangle(r.Right - 30, r.Y + 4, 28, 26);
@@ -154,7 +181,7 @@ namespace PowerTray
             {
                 string hw = HwLine();
                 var hs = TextRenderer.MeasureText(name, fBig);
-                TextRenderer.DrawText(g, hw, fBody, new Rectangle(r.X + 40 + hs.Width, r.Y + 12, r.Width - hs.Width - 170, 18), Muted, TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, hw, fBody, new Rectangle(r.X + 40 + hs.Width, r.Y + 12, r.Width - hs.Width - 280, 18), Muted, TextFormatFlags.EndEllipsis);
             }
         }
 
@@ -342,56 +369,118 @@ namespace PowerTray
             }
         }
 
-        // ================================================================ Zahlen
+        // ================================================================ Temperaturen (Balken wie bei den Lüftern)
 
-        void DrawNow(Graphics g, Rectangle r)
+        // Farbe nach Abstand zur Warnschwelle, relativ zum Skalenbereich des Sensors (Gehäuseluft hat eine engere Skala als die CPU):
+        // mehr als 25 % der Skala darunter = kühl, dann Übergang nach warm, an der Schwelle rot.
+        static Color WarnColor(float v, float warn, float range)
         {
-            Rectangle c = PanelBox(g, r, L.T("Jetzt", "Now"));
-            var last = app.Samples.Count > 0 ? app.Samples[app.Samples.Count - 1] : null;
-            int cols = 2, rows = 3, gap = 8;
-            int tw = (c.Width - gap) / cols, th = Math.Min(80, (c.Height - 2 * gap) / rows);
-            Tile(g, new Rectangle(c.X, c.Y, tw, th), "CPU", app.CpuTemp, "°C", TempColor(app.CpuTemp));
-            Tile(g, new Rectangle(c.X + tw + gap, c.Y, tw, th), "GPU Hotspot", app.GpuHotspot ?? app.GpuTemp, "°C", TempColor(app.GpuHotspot ?? app.GpuTemp));
-            Tile(g, new Rectangle(c.X, c.Y + th + gap, tw, th), L.T("CPU Leistung", "CPU power"), last != null ? last.Cpu : null, "W", Cool);
-            Tile(g, new Rectangle(c.X + tw + gap, c.Y + th + gap, tw, th), L.T("GPU Leistung", "GPU power"), last != null ? last.Gpu : null, "W", Warm);
-            Tile(g, new Rectangle(c.X, c.Y + 2 * (th + gap), tw, th), L.T("CPU Last", "CPU load"), last != null ? last.Load : null, "%", Good);
-            Tile(g, new Rectangle(c.X + tw + gap, c.Y + 2 * (th + gap), tw, th), L.T("GPU Last", "GPU load"), app.GpuLoad, "%", Good);
-            int y = c.Y + 3 * (th + gap);
-            if (y + 18 <= c.Bottom)
-                TextRenderer.DrawText(g, L.T("Lüfterprofil ", "Fan profile ") + (string.IsNullOrEmpty(app.FanConfig) ? "–" : Path.GetFileNameWithoutExtension(app.FanConfig)) + "  ·  " + Power.Name(Power.Active()),
-                    fBody, new Rectangle(c.X, y, c.Width, 18), Muted, TextFormatFlags.EndEllipsis);
+            float a = range * 0.25f, b = a * 0.4f, d = warn - v;
+            return d > a ? Cool : d > b ? Mix(Cool, Warm, (a - d) / (a - b)) : Mix(Warm, Hot, (b - d) / b);
         }
 
-        void DrawNowCompact(Graphics g, Rectangle r)
+        void DrawTemps(Graphics g, Rectangle r)
         {
-            Rectangle c = PanelBox(g, r, null);
-            var last = app.Samples.Count > 0 ? app.Samples[app.Samples.Count - 1] : null;
-            string[] lbl = { "CPU", "GPU" };
-            float?[] t = { app.CpuTemp, app.GpuHotspot ?? app.GpuTemp }, w = { last != null ? last.Cpu : null, last != null ? last.Gpu : null }, ld = { last != null ? last.Load : null, app.GpuLoad };
-            int colW = c.Width / 2;
-            for (int i = 0; i < 2; i++)
+            var rows = app.Temps;
+            Rectangle c = PanelBox(g, r, L.T("Temperaturen · Balken = jetzt, Strich = Max 10 min", "Temperatures · bar = now, tick = 10-min max"));
+            if (rows.Count == 0)
             {
-                int x = c.X + i * colW;
-                TextRenderer.DrawText(g, lbl[i], fTitle, new Point(x, c.Y), Muted);
-                TextRenderer.DrawText(g, N(t[i]), fNum, new Point(x - 4, c.Y + 16), TempColor(t[i]));
-                int nw = TextRenderer.MeasureText(N(t[i]), fNum).Width;
-                TextRenderer.DrawText(g, "°C", fBody, new Point(x + nw - 8, c.Y + 26), Muted);
-                TextRenderer.DrawText(g, N(w[i]) + " W  ·  " + N(ld[i]) + " %", fNumS, new Point(x, c.Y + 50), Ink);
+                TextRenderer.DrawText(g, L.T("Keine Temperatursensoren.", "No temperature sensors."), fBody, c.Location, Dim);
+                return;
             }
-            string hw = HardwareInfo.Cpu + "\n" + HardwareInfo.Gpu;
-            TextRenderer.DrawText(g, hw, fBody, new Rectangle(c.X, c.Y + 72, c.Width, 40), Muted, TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+            int rowH = Math.Max(26, Math.Min(40, c.Height / rows.Count));
+            int labelW = Math.Min(118, c.Width / 3), y = c.Y;
+            DateTime since = DateTime.Now.AddMinutes(-10);
+            foreach (var t in rows)
+            {
+                if (y + rowH > c.Bottom + 4) break;
+                float v = t.Value ?? t.Lo;
+                Color col = WarnColor(v, t.Warn, t.Hi - t.Lo);
+                TextRenderer.DrawText(g, t.Label, fBold, new Rectangle(c.X, y + 2, labelW, 18), Ink, TextFormatFlags.EndEllipsis);
+                if (t.Sub != null) TextRenderer.DrawText(g, t.Sub, fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
+                var bar = new Rectangle(c.X + labelW, y + 6, c.Width - labelW - 44, 12);
+                Func<float, float> X = x => bar.X + bar.Width * Math.Max(0, Math.Min(1, (x - t.Lo) / (t.Hi - t.Lo)));
+                using (var b = new SolidBrush(Line)) g.FillRectangle(b, bar);
+                using (var b = new SolidBrush(col)) g.FillRectangle(b, bar.X, bar.Y, X(v) - bar.X, bar.Height);
+                // Warnschwelle (rot gestrichelt) und Maximum der letzten 10 min (hell)
+                using (var pen = new Pen(Color.FromArgb(200, Hot), 1.5f) { DashStyle = DashStyle.Dot }) g.DrawLine(pen, X(t.Warn), bar.Y - 3, X(t.Warn), bar.Bottom + 3);
+                float max = v;
+                foreach (var s in app.Samples) { float? x; if (s.T >= since && s.Temps.TryGetValue(t.Key, out x) && x.HasValue && x.Value > max) max = x.Value; }
+                if (max > v + 0.5f) using (var pen = new Pen(Ink, 2f)) g.DrawLine(pen, X(max), bar.Y - 4, X(max), bar.Bottom + 4);
+                TextRenderer.DrawText(g, N(t.Value) + "°", fNumM, new Rectangle(bar.Right + 2, y + 2, 42, 18), col, TextFormatFlags.Right);
+                y += rowH;
+            }
         }
 
-        void Tile(Graphics g, Rectangle r, string label, float? v, string unit, Color accent)
+        // ================================================================ Benchmark
+
+        int BenchHeight()
         {
-            using (var p = Round(r, 6)) using (var b = new SolidBrush(Mix(Panel, Bg, 0.5f))) g.FillPath(b, p);
-            using (var b = new SolidBrush(accent)) g.FillRectangle(b, r.X, r.Y + 8, 3, r.Height - 16);
-            TextRenderer.DrawText(g, label.ToUpperInvariant(), fTitle, new Rectangle(r.X + 10, r.Y + 6, r.Width - 14, 16), Muted, TextFormatFlags.EndEllipsis);
-            string val = N(v);
-            int vy = r.Y + Math.Max(22, r.Height / 2 - 6);
-            TextRenderer.DrawText(g, val, fNum, new Point(r.X + 6, vy - 6), Ink);
-            var vs = TextRenderer.MeasureText(val, fNum);
-            TextRenderer.DrawText(g, unit, fBody, new Point(r.X + vs.Width, vy + 4), Muted);
+            var b = app.Bench;
+            int n = b.Phases.Count(p => p.Key != "cool" && (b.Running || p.Avg.Count > 0));
+            return 36 + (b.Running ? 22 : 0) + n * 34 + 18;
+        }
+
+        // Pro Phase zwei Balken: CPU-Temperatur und GPU-Hotspot (Mittel der letzten Minute), dazu Watt.
+        // Heller Strich = Maximum der Phase, grauer Strich = vorheriger Benchmark (Vorher/Nachher).
+        void DrawBench(Graphics g, Rectangle r)
+        {
+            var b = app.Bench;
+            string title;
+            if (b.Running)
+            {
+                var cur = b.Current;
+                title = L.T("Benchmark läuft · ", "Benchmark running · ") + (cur != null ? cur.Name : "") + " · " + b.Profile;
+            }
+            else title = "Benchmark · " + b.Finished.ToString("dd.MM. HH:mm") + " · " + b.Profile;
+            Rectangle c = PanelBox(g, r, title);
+            int y = c.Y;
+            if (b.Running)
+            {
+                var cur = b.Current;
+                int el = b.ElapsedSeconds, tot = Math.Max(1, b.TotalSeconds);
+                string tt = (el / 60) + ":" + (el % 60).ToString("00") + " / " + (tot / 60) + ":" + (tot % 60).ToString("00");
+                int tw = TextRenderer.MeasureText(tt, fNumS).Width;
+                var pb = new Rectangle(c.X, y + 5, c.Width - tw - 8, 6);
+                using (var br = new SolidBrush(Line)) g.FillRectangle(br, pb);
+                using (var br = new SolidBrush(Good)) g.FillRectangle(br, pb.X, pb.Y, pb.Width * Math.Min(1f, el / (float)tot), pb.Height);
+                TextRenderer.DrawText(g, tt, fNumS, new Point(c.Right - tw, y), Muted);
+                y += 22;
+            }
+            int labelW = Math.Min(118, c.Width / 3);
+            float lo = 30, hi = 110;
+            foreach (var p in b.Phases)
+            {
+                if (p.Key == "cool" || y + 34 > c.Bottom + 4) continue;
+                bool live = b.Running && p == b.Current;
+                if (live) p.Compute();
+                if (p.Avg.Count == 0 && b.Running) { TextRenderer.DrawText(g, p.Name, fBold, new Point(c.X, y + 2), Dim); y += 34; continue; }
+                if (p.Avg.Count == 0) continue;
+                TextRenderer.DrawText(g, (live ? "▶ " : "") + p.Name, fBold, new Rectangle(c.X, y + 1, labelW, 18), live ? Good : Ink, TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, N(p.A("cpuW")) + " / " + N(p.A("gpuW")) + " W", fNumS, new Rectangle(c.X, y + 17, labelW, 14), Muted, TextFormatFlags.EndEllipsis);
+                BenchPhase prev = b.Previous != null ? b.Previous.FirstOrDefault(x => x.Key == p.Key) : null;
+                string[] keys = { "cpuC", "gpuHot" };
+                float[] warn = { 90, 100 };
+                for (int i = 0; i < 2; i++)
+                {
+                    var bar = new Rectangle(c.X + labelW, y + 4 + i * 12, c.Width - labelW - 92, 8);
+                    Func<float, float> X = x => bar.X + bar.Width * Math.Max(0, Math.Min(1, (x - lo) / (hi - lo)));
+                    float? v = p.A(keys[i]);
+                    using (var br = new SolidBrush(Line)) g.FillRectangle(br, bar);
+                    if (v.HasValue) using (var br = new SolidBrush(WarnColor(v.Value, warn[i], hi - lo))) g.FillRectangle(br, bar.X, bar.Y, X(v.Value) - bar.X, bar.Height);
+                    float? mx = p.M(keys[i]);
+                    if (mx.HasValue) using (var pen = new Pen(Ink, 1.5f)) g.DrawLine(pen, X(mx.Value), bar.Y - 2, X(mx.Value), bar.Bottom + 2);
+                    float? pv = prev != null ? prev.A(keys[i]) : null;
+                    if (pv.HasValue) using (var pen = new Pen(Muted, 2f)) g.DrawLine(pen, X(pv.Value), bar.Y - 3, X(pv.Value), bar.Bottom + 3);
+                }
+                string vals = p.Hot ? L.T("zu heiß", "too hot") : N(p.A("cpuC")) + "° / " + N(p.A("gpuHot")) + "°";
+                TextRenderer.DrawText(g, vals, fNumS, new Rectangle(c.Right - 88, y + 6, 88, 16), p.Hot ? Hot : Ink, TextFormatFlags.Right);
+                y += 34;
+            }
+            string foot = b.Error != null ? "⚠ " + b.Error
+                : L.T("oben CPU, unten GPU-Hotspot · hell = Max · grau = vorher", "top CPU, bottom GPU hotspot · light = max · grey = before");
+            if (y + 16 <= c.Bottom + 6)
+                TextRenderer.DrawText(g, foot, fBody, new Rectangle(c.X, y, c.Width, 16), b.Error != null ? Warm : Dim, TextFormatFlags.EndEllipsis);
         }
 
         // ================================================================ Lüftergruppen: Kurven überlagert
@@ -474,9 +563,21 @@ namespace PowerTray
         }
 
         // Kompakt: pro Gruppe ein Balken (tatsächlich), darauf Markierungen für jede Einzelkurve.
-        void DrawGroupBars(Graphics g, Rectangle r, List<FanGroup> groups)
+        void DrawGroupBars(Graphics g, Rectangle r, List<FanGroup> groups, bool withPressure = false)
         {
             Rectangle c = PanelBox(g, r, L.T("Lüfter · Balken = Ist, Striche = Kurven", "Fans · bar = actual, ticks = curves"));
+            if (withPressure)   // PC-Modell ausgeblendet: Luftdruck rechts in die Titelzeile
+            {
+                double inA = app.Groups.Where(x => x.Case && x.Intake).Sum(x => (x.Rpm ?? 0) * x.Count);
+                double outA = app.Groups.Where(x => x.Case && !x.Intake).Sum(x => (x.Rpm ?? 0) * x.Count);
+                if (inA + outA > 0)
+                {
+                    double ratio = outA > 0 ? inA / outA : 9;
+                    string s = (ratio > 1.05 ? L.T("Überdruck", "Positive") : ratio < 0.95 ? L.T("Unterdruck", "Negative") : L.T("ausgeglichen", "balanced"))
+                               + " " + (inA / 1000).ToString("0.0") + "k:" + (outA / 1000).ToString("0.0") + "k";
+                    TextRenderer.DrawText(g, s, fTitle, new Rectangle(r.X + 12, r.Y + 8, r.Width - 24, 16), ratio > 1.05 ? Good : ratio < 0.95 ? Warm : Muted, TextFormatFlags.Right);
+                }
+            }
             int rowH = Math.Max(28, Math.Min(40, c.Height / Math.Max(1, groups.Count)));
             int labelW = 86, y = c.Y;
             foreach (var grp in groups)

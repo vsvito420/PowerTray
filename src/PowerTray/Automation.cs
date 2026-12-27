@@ -24,6 +24,7 @@ namespace PowerTray
         public int Profile;
         public Dictionary<string, float?> Fan = new Dictionary<string, float?>();
         public Dictionary<string, float?> Demand = new Dictionary<string, float?>();   // "Pos/Kurve" -> %
+        public Dictionary<string, float?> Temps = new Dictionary<string, float?>();    // TempRow.Key -> °C
     }
 
     class Decision

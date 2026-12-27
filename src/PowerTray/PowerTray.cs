@@ -111,7 +111,7 @@ namespace PowerTray
         List<Profile> profiles = new List<Profile>();
         string fanControlExe;
         string fanConfigFolder;
-        bool watchdogEnabled = true;
+        bool watchdogEnabled = true, dashboardOnStart;
         string currentFanConfig;   // zuletzt von uns gesetzte Lüfterkonfig
         Guid lastPlan = Guid.Empty;
 
@@ -141,6 +141,9 @@ namespace PowerTray
         Dictionary<string, string> caseIni;
         string groupsFor;
         public float? CpuTemp, GpuTemp, GpuHotspot, GpuLoad;
+        public List<TempRow> Temps = new List<TempRow>();
+        public readonly Benchmark Bench = new Benchmark();
+        Dictionary<string, string> sensorIni;
         public string MeasurePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PowerTray", "messung.json");
 
         public List<Profile> Profiles { get { return profiles; } }
@@ -174,6 +177,7 @@ namespace PowerTray
             if (startIdx >= 0) ApplyFanConfig(profiles[startIdx].FanConfig, true);
             Refresh(true);
             Tick();
+            MigrateAutostart();
         }
 
         // Alle 2 s: messen, Automatik auswerten, Dashboard neu zeichnen.
@@ -186,9 +190,17 @@ namespace PowerTray
             Samples.Add(smp);
             if (Samples.Count > 1900) Samples.RemoveRange(0, Samples.Count - 1800);   // ~60 min
 
+            if (Bench.Running)
+            {
+                bool wasRunning = true;
+                Bench.OnSample(BenchValues(smp));
+                if (wasRunning && !Bench.Running)
+                    Balloon(L.T("Benchmark fertig", "Benchmark finished"), Bench.Error ?? L.T("Ergebnis im Dashboard.", "Results are in the dashboard."), Bench.Error != null ? ToolTipIcon.Warning : ToolTipIcon.Info);
+            }
+
             string reason;
             bool changed = Auto.Evaluate(out reason);
-            if (changed && Auto.S.Enabled)
+            if (changed && Auto.S.Enabled && !Bench.Running)   // während des Benchmarks kein Profilwechsel (sonst z. B. "Leerlauf" nach 10 min)
             {
                 int target = Auto.ProfileFor(Auto.State);
                 if (target >= 0 && target < profiles.Count && target != CurrentIndex()) ApplyProfile(target, reason, false);
@@ -203,8 +215,9 @@ namespace PowerTray
         {
             Live.Read();
             GpuTemp = gpuSensor.EdgeTemp(); GpuHotspot = gpuSensor.HotspotTemp(); GpuLoad = gpuSensor.Load();
-            CpuTemp = (float?)Live.Get("/intelcpu/0/temperature/10") ?? (float?)Live.Get("/amdcpu/0/temperature/2");
+            CpuTemp = IniSensor("CpuTemp") ?? (float?)Live.Get("/intelcpu/0/temperature/10") ?? (float?)Live.Get("/amdcpu/0/temperature/2");
             smp.CpuTemp = CpuTemp; smp.GpuTemp = GpuHotspot ?? GpuTemp;
+            BuildTemps(smp);
 
             string path = FanControlInfo_Path();
             FanCfg.Load(path);
@@ -220,6 +233,81 @@ namespace PowerTray
                 smp.Fan[g.Id] = g.Percent;
                 foreach (var d in g.Demands) smp.Demand[g.Id + "/" + d.Key.Name] = d.Value;
             }
+        }
+
+        float? IniSensor(string key)
+        {
+            string id = Get(sensorIni, key, "");
+            if (id.Length == 0) return null;
+            if (id.StartsWith("ADLX/")) return id.IndexOf("Hotspot", StringComparison.OrdinalIgnoreCase) >= 0 ? GpuHotspot : GpuTemp;
+            return (float?)Live.Get(id);
+        }
+
+        // Temperaturzeilen fürs Dashboard. Board-Sensoren kommen aus [Sensoren] (VRM, Chipsatz, Gehaeuseluft).
+        void BuildTemps(Sample smp)
+        {
+            var list = new List<TempRow>();
+            Action<string, string, float?, float, float, float, string> add = (key, label, v, lo, hi, warn, sub) =>
+            {
+                if (!v.HasValue) return;
+                list.Add(new TempRow { Key = key, Label = label, Value = v, Lo = lo, Hi = hi, Warn = warn, Sub = sub });
+                smp.Temps[key] = v;
+            };
+            add("cpuC", "CPU", CpuTemp, 30, 100, 90, W(smp.Cpu) + " · " + Pct(smp.Load));
+            add("gpuHot", L.T("GPU Hotspot", "GPU hotspot"), GpuHotspot, 30, 110, 100, W(smp.Gpu) + " · " + Pct(GpuLoad));
+            add("gpuC", L.T("GPU Chip", "GPU edge"), GpuTemp, 30, 100, 90, null);
+            float? vrm = IniSensor("VRM"), pch = IniSensor("Chipsatz"), air = IniSensor("Gehaeuseluft");
+            add("vrm", L.T("Sockel/VRM", "Socket/VRM"), vrm, 25, 105, 95, Rise("vrm", vrm));
+            add("pch", L.T("Chipsatz", "Chipset"), pch, 25, 85, 75, Rise("pch", pch));
+            add("case", L.T("Gehäuseluft", "Case air"), air, 20, 50, 45, Rise("case", air));
+            Temps = list;
+        }
+
+        static string W(float? w) { return w.HasValue ? w.Value.ToString("0") + " W" : "– W"; }
+        static string Pct(float? p) { return p.HasValue ? p.Value.ToString("0") + " %" : "– %"; }
+
+        /// <summary>Anstieg gegenüber dem Tiefstwert der letzten 60 min ("+6° ggü. Tief") - zeigt Wärmestau unabhängig von der Raumtemperatur.</summary>
+        string Rise(string key, float? v)
+        {
+            if (!v.HasValue) return null;
+            float min = v.Value;
+            foreach (var s in Samples) { float? x; if (s.Temps.TryGetValue(key, out x) && x.HasValue && x.Value < min) min = x.Value; }
+            return "+" + (v.Value - min).ToString("0") + L.T("° ggü. Tief", "° vs. low");
+        }
+
+        Dictionary<string, float?> BenchValues(Sample smp)
+        {
+            var v = new Dictionary<string, float?>(smp.Temps);
+            v["cpuW"] = smp.Cpu; v["gpuW"] = smp.Gpu; v["cpuLoad"] = smp.Load; v["gpuLoad"] = GpuLoad;
+            foreach (var g in Groups) v["rpm:" + g.Label] = g.Rpm;
+            return v;
+        }
+
+        public void StartBenchmark()
+        {
+            if (Bench.Running) return;
+            int idx = CurrentIndex();
+            string prof = idx >= 0 ? profiles[idx].Name : Power.Name(Power.Active());
+            int min = (Benchmark.Plan(Bench.LoadSeconds).Sum(p => p.Seconds) + 59) / 60;
+            if (MessageBox.Show(L.T("Benchmark mit dem Profil \"", "Run the benchmark with profile \"") + prof + "\"?\n\n" +
+                    L.T("Ablauf (~" + min + " min): Leerlauf → CPU-Volllast → GPU-Volllast → beides → Abkühlen.\n" +
+                        "Für die GPU-Last öffnet sich ein Edge-Fenster mit einer Grafik - bitte offen lassen.\n" +
+                        "Die Lüfter werden laut. Die Automatik pausiert so lange.\n\n" +
+                        "Sicherheit: über CPU " + Bench.LimitCpu + " °C / GPU-Hotspot " + Bench.LimitGpu + " °C / VRM " + Bench.LimitVrm + " °C wird die Last sofort beendet.",
+                        "Sequence (~" + min + " min): idle → full CPU load → full GPU load → both → cool-down.\n" +
+                        "An Edge window with a graphics load opens for the GPU part - please keep it open.\n" +
+                        "Fans will get loud. Automation is paused meanwhile.\n\n" +
+                        "Safety: load stops immediately above CPU " + Bench.LimitCpu + " °C / GPU hotspot " + Bench.LimitGpu + " °C / VRM " + Bench.LimitVrm + " °C."),
+                    "PowerTray Benchmark", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            Bench.AvoidScreenOf = dash != null && !dash.IsDisposed && dash.Visible ? dash.Bounds : Rectangle.Empty;
+            Bench.Start(prof);
+            Tick();
+        }
+
+        public void StopBenchmark()
+        {
+            Bench.Stop(L.T("vom Nutzer abgebrochen", "stopped by user"));
+            Tick();
         }
 
         string FanControlInfo_Path()
@@ -322,6 +410,7 @@ namespace PowerTray
             if (!File.Exists(fanControlExe)) fanControlExe = FindFanControl() ?? fanControlExe;
             fanConfigFolder = Get(general, "FanConfigFolder", "");
             watchdogEnabled = Get(general, "FanControlWaechter", "1") != "0";
+            dashboardOnStart = Get(general, "DashboardBeimStart", "0") == "1";
 
             Dictionary<string, string> au;
             sections.TryGetValue("Automatik", out au);
@@ -339,6 +428,15 @@ namespace PowerTray
             Dictionary<string, string> db;
             sections.TryGetValue("Dashboard", out db);
             sections.TryGetValue("Gehaeuse", out caseIni);
+            sections.TryGetValue("Sensoren", out sensorIni);
+            Dictionary<string, string> bi;
+            sections.TryGetValue("Benchmark", out bi);
+            float f;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (int.TryParse(Get(bi, "LastSekunden", "180"), out n) && n >= 30) Bench.LoadSeconds = n;
+            if (float.TryParse(Get(bi, "GrenzeCpu", "95"), System.Globalization.NumberStyles.Float, inv, out f)) Bench.LimitCpu = f;
+            if (float.TryParse(Get(bi, "GrenzeGpuHotspot", "105"), System.Globalization.NumberStyles.Float, inv, out f)) Bench.LimitGpu = f;
+            if (float.TryParse(Get(bi, "GrenzeVrm", "105"), System.Globalization.NumberStyles.Float, inv, out f)) Bench.LimitVrm = f;
             groupsFor = "\0";   // Lüftergruppen neu aufbauen
             string[] pos = Get(db, "Position", "").Split(',');
             int px, py, pw, ph;
@@ -728,6 +826,11 @@ namespace PowerTray
             var dashItem = new ToolStripMenuItem(L.T("Dashboard öffnen", "Open dashboard")) { Font = new Font(menu.Font, FontStyle.Bold) };
             dashItem.Click += delegate { ShowDashboard(); };
             menu.Items.Add(dashItem);
+            var benchItem = Bench.Running
+                ? new ToolStripMenuItem(L.T("Benchmark abbrechen", "Stop benchmark")) { ForeColor = Color.Firebrick }
+                : new ToolStripMenuItem(L.T("Benchmark starten (CPU + GPU) …", "Run benchmark (CPU + GPU) …"));
+            benchItem.Click += delegate { if (Bench.Running) StopBenchmark(); else { ShowDashboard(); StartBenchmark(); } };
+            menu.Items.Add(benchItem);
             string autoTxt = L.T("Automatik (Spiel → ", "Automation (game → ") + ProfName(Auto.S.GameProfile) + ", " +
                              L.T("Leerlauf → ", "idle → ") + ProfName(Auto.S.IdleProfile) + ", " +
                              L.T("sonst → ", "else → ") + ProfName(Auto.S.DesktopProfile) + ")";
@@ -815,9 +918,30 @@ namespace PowerTray
             reload.Click += delegate { LoadSettings(); Refresh(true); };
             menu.Items.Add(reload);
 
-            var autostart = new ToolStripMenuItem(L.T("Mit Windows starten", "Start with Windows")) { Checked = IsAutostart() };
-            autostart.Click += delegate { SetAutostart(!IsAutostart()); };
-            menu.Items.Add(autostart);
+            // Autostart: PowerTray (Aufgabenplanung), FanControl (eigene Admin-Aufgabe), Dashboard beim Start
+            bool ptAuto = Autostart.IsOn(), fcAuto = Autostart.FanControlIsOn();
+            var auto = new ToolStripMenuItem(L.T("Autostart", "Autostart")) { Checked = ptAuto && (fcAuto || !File.Exists(fanControlExe)) };
+            var aPt = new ToolStripMenuItem(L.T("PowerTray mit Windows starten", "Start PowerTray with Windows")) { Checked = ptAuto };
+            aPt.Click += delegate { SetAutostart(!Autostart.IsOn()); };
+            auto.DropDownItems.Add(aPt);
+            var aDash = new ToolStripMenuItem(L.T("Dashboard beim Start öffnen", "Open dashboard on start")) { Checked = dashboardOnStart };
+            aDash.Click += delegate { dashboardOnStart = !dashboardOnStart; SaveIniValue("Allgemein", "DashboardBeimStart", dashboardOnStart ? "1" : "0"); };
+            auto.DropDownItems.Add(aDash);
+            var aFc = new ToolStripMenuItem(fcAuto ? L.T("FanControl startet mit Windows ✓", "FanControl starts with Windows ✓")
+                                                   : L.T("FanControl startet NICHT mit Windows - einrichten …", "FanControl does NOT start with Windows - set up …"))
+                      { Checked = fcAuto, Enabled = File.Exists(fanControlExe) };
+            if (!fcAuto) aFc.ForeColor = Color.Firebrick;
+            aFc.Click += delegate
+            {
+                if (!Autostart.FanControlIsOn())
+                    MessageBox.Show(L.T("FanControl legt seinen Autostart selbst an (braucht Adminrechte):\n\nFanControl → Einstellungen (Zahnrad) → \"Mit Windows starten\" einschalten.",
+                                        "FanControl sets up its own autostart (needs admin rights):\n\nFanControl → Settings (gear) → enable \"Start with Windows\"."), "PowerTray", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Process.Start(new ProcessStartInfo(fanControlExe) { WorkingDirectory = Path.GetDirectoryName(fanControlExe) });
+            };
+            auto.DropDownItems.Add(aFc);
+            if (Autostart.InPackageCache(exePath))
+                auto.DropDownItems.Add(new ToolStripMenuItem(L.T("⚠ PowerTray läuft aus einem App-Container – neu installieren empfohlen", "⚠ PowerTray runs from an app container – reinstall recommended")) { Enabled = false });
+            menu.Items.Add(auto);
 
             menu.Items.Add(new ToolStripSeparator());
             var exit = new ToolStripMenuItem(L.T("Beenden", "Exit"));
@@ -857,20 +981,22 @@ namespace PowerTray
             }
         }
 
-        bool IsAutostart()
-        {
-            using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
-                return k != null && k.GetValue(AppName) != null;
-        }
-
         void SetAutostart(bool on)
         {
-            using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
-            {
-                if (on) k.SetValue(AppName, "\"" + exePath + "\"");
-                else k.DeleteValue(AppName, false);
-            }
+            string err = Autostart.Set(on, exePath);
+            if (err != null) Balloon(L.T("Autostart nicht geändert", "Autostart not changed"), err, ToolTipIcon.Warning);
+            else Balloon(L.T("Autostart", "Autostart"), on ? L.T("PowerTray startet jetzt mit Windows (Aufgabenplanung).", "PowerTray now starts with Windows (Task Scheduler).")
+                                                         : L.T("PowerTray startet nicht mehr mit Windows.", "PowerTray no longer starts with Windows."), ToolTipIcon.Info);
         }
+
+        /// <summary>Alten Run-Eintrag (bis 1.4) einmalig in eine Aufgabe umwandeln - der Run-Eintrag war in App-Containern unsichtbar.</summary>
+        void MigrateAutostart()
+        {
+            try { if (Autostart.LegacyRunEntry() && !Autostart.IsOn()) Autostart.Set(true, exePath); } catch { }
+            Autostart.FollowExe(exePath);   // verschoben? Aufgabe + Startmenü nachziehen
+        }
+
+        public bool DashboardOnStart { get { return dashboardOnStart; } }
 
         void Balloon(string title, string text, ToolTipIcon icon)
         {
@@ -880,6 +1006,7 @@ namespace PowerTray
         protected override void ExitThreadCore()
         {
             poll.Stop();
+            Bench.Stop(L.T("PowerTray beendet", "PowerTray exited"));
             if (dash != null && !dash.IsDisposed) dash.Close();
             cpuSensor.Dispose();
             gpuSensor.Dispose();
@@ -895,6 +1022,13 @@ namespace PowerTray
         [STAThread]
         static void Main(string[] args)
         {
+            // Für install.ps1/uninstall.ps1: "--autostart=on|off" setzt nur den Autostart und beendet sich (Exitcode 0 = ok).
+            string au = args.FirstOrDefault(a => a.StartsWith("--autostart=", StringComparison.OrdinalIgnoreCase));
+            if (au != null)
+            {
+                string err = Autostart.Set(au.EndsWith("=on", StringComparison.OrdinalIgnoreCase), Application.ExecutablePath);
+                Environment.Exit(err == null ? 0 : 1);
+            }
             bool wantDash = args.Any(a => a.Equals("--dashboard", StringComparison.OrdinalIgnoreCase));
             bool created;
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\PowerTray_ShowDashboard"))
@@ -905,7 +1039,7 @@ namespace PowerTray
                 Application.SetCompatibleTextRenderingDefault(false);
                 var app = new TrayApp();
                 ThreadPool.RegisterWaitForSingleObject(show, delegate { app.InvokeShowDashboard(); }, null, -1, false);
-                if (wantDash) app.ShowDashboard();
+                if (wantDash || app.DashboardOnStart) app.ShowDashboard();
                 Application.Run(app);
             }
         }

@@ -17,6 +17,11 @@ UI is German or English depending on your Windows language.*
   an den Bildschirmrand): dein PC als Modell mit jedem Lüfter (% und RPM), CPU/GPU-Temperatur und Watt, Über-/Unterdruck,
   die Automatik-Regeln 1-2-3, pro Lüftergruppe die Überlagerung aller FanControl-Kurven (welche gerade bestimmt) und
   Messergebnisse aus der Optimier-Session. Neu gezeichnet nur alle 2 s und nur, wenn sichtbar.
+- **Temperatur-Balken:** CPU, GPU-Hotspot/Chip, Sockel/VRM, Chipsatz, Gehäuseluft - Balken = jetzt, Strich = Maximum der
+  letzten 10 min, rote Linie = Warnschwelle. Schmale Ansicht (z. B. halbe Bildschirmbreite neben einem anderen Fenster) zeigt
+  Temperaturen, Lüfter und Benchmark als Balken untereinander.
+- **Benchmark:** Knopf im Dashboard - Leerlauf, CPU-, GPU- und kombinierte Volllast mit dem aktiven Profil, mit
+  Sicherheitsgrenzen und Vorher/Nachher-Vergleich. Keine zusätzliche Software (GPU-Last per WebGL in Edge).
 - **Spiel beenden:** hängt ein Steam-Spiel, beendet ein Knopf im Dashboard bzw. Tray-Menü alle Prozesse aus `steamapps\common`.
 - **Beliebige Gehäuse-Layouts** inkl. AIO; Werkzeuge zum Erkennen der Lüfter, Messen und Erzeugen der Profile (für KI-Agenten gebaut).
 - Profile aus Energieplan + [FanControl](https://getfancontrol.com)-Konfiguration, beliebig viele (bis 9)
@@ -36,7 +41,7 @@ UI is German or English depending on your Windows language.*
 Der Installer kopiert PowerTray nach `%LOCALAPPDATA%\Programs\PowerTray`, richtet den Autostart ein, bietet die
 Installation von FanControl (über winget) an und legt das Plugin in den FanControl-Plugin-Ordner (einmal UAC bestätigen).
 
-Optionen: `install.ps1 -Component App|Plugin`, `-Yes` (ohne Rückfragen), `-NoFanControl`, `-NoAutostart`.
+Optionen: `install.ps1 -Component App|Plugin`, `-InstallDir C:\Tools\PowerTray` (anderer Ordner), `-Yes` (ohne Rückfragen), `-NoFanControl`, `-NoAutostart`.
 Entfernen: über *Einstellungen → Apps* oder `uninstall.ps1`.
 
 ## Einrichtung mit Claude oder ChatGPT

@@ -13,11 +13,12 @@ param(
     [switch]$NoFanControl,        # FanControl nicht per winget installieren
     [switch]$NoAutostart,
     [switch]$NoStart,
-    [string]$ImportIni            # vorhandene PowerTray.ini übernehmen
+    [string]$ImportIni,           # vorhandene PowerTray.ini übernehmen
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\PowerTray')   # z. B. C:\Tools\PowerTray
 )
 $ErrorActionPreference = 'Stop'
 $here   = Split-Path -Parent $MyInvocation.MyCommand.Path
-$appDir = Join-Path $env:LOCALAPPDATA 'Programs\PowerTray'
+$appDir = $InstallDir
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
@@ -62,7 +63,13 @@ if ($Component -in 'All', 'App') {
     $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'PowerTray Dashboard.lnk'))
     $s.TargetPath = "$appDir\PowerTray.exe"; $s.Arguments = '--dashboard'; $s.WorkingDirectory = $appDir; $s.Description = 'PowerTray Dashboard'; $s.Save()
 
-    if (-not $NoAutostart) { Set-ItemProperty $runKey PowerTray "`"$appDir\PowerTray.exe`"" }
+    # Autostart über die Aufgabenplanung (Anmelde-Aufgabe "PowerTray"). Der frühere Run-Eintrag war unsichtbar, wenn der
+    # Installer aus einer paketierten App heraus lief (z. B. Claude Desktop): dort landen HKCU-Schreibzugriffe in einem privaten Hive.
+    Remove-ItemProperty $runKey PowerTray -ErrorAction SilentlyContinue
+    if (-not $NoAutostart) {
+        $p = Start-Process "$appDir\PowerTray.exe" -ArgumentList '--autostart=on' -Wait -PassThru
+        if ($p.ExitCode -eq 0) { Say 'Autostart eingerichtet (Aufgabenplanung: PowerTray)' } else { Write-Warning 'Autostart konnte nicht eingerichtet werden - im Tray-Menü unter Autostart nachholen.' }
+    }
     # Uninstall-Eintrag (Apps & Features)
     $u = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PowerTray'
     New-Item $u -Force | Out-Null

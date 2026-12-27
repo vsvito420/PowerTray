@@ -114,7 +114,14 @@ für FanControl das `/0/` nach dem Chipnamen weglassen, z. B. `/lpc/nct6797d/tem
 CpuTemp=/intelcpu/0/temperature/10                     ; AMD: meist /amdcpu/0/temperature/2 (Tctl/Tdie)
 GpuHotspot=ADLX/AMD Radeon RX 7900 XTX/768/temp/Hotspot  ; aus einer in FanControl gespeicherten Kurve ablesen
 Gehaeuseluft=/lpc/nct6797d/temperature/2               ; Board-Sensor, der unter CPU-Last kaum steigt (~30-35 °C)
+VRM=/lpc/nct6797d/temperature/1                        ; optional: Sensor am Sockel/Spannungswandler, steigt mit CPU-Watt
+Chipsatz=/lpc/nct6797d/temperature/5                   ; optional: Chipsatz (unter der Grafikkarte)
 ```
+
+Board-Sensoren ohne Namen ("Temperature #N") zuordnen: Werte unter Raumtemperatur (z. B. 9-12 °C) sind unbelegte
+Eingänge. Unter CPU-Last stark steigend = Sockel/VRM, fast konstant = Gehäuseluft, mit GPU-Last steigend = Chipsatz.
+Am sichersten über den Benchmark (6b) prüfen. VRM/Chipsatz erscheinen dann auch als Balken im Dashboard und werden von
+`Make-FanProfiles.ps1` genutzt (VRM -> Abluft hinten/oben, Chipsatz -> Zuluft unten/seite).
 
 Dann `tools\Make-FanProfiles.ps1 -WhatIf` (zeigt, welche Gruppe auf welche Quellen reagiert) und ohne `-WhatIf` schreiben.
 Das Skript sichert vorher alle Konfigurationen, skaliert die Watt-Achsen auf `CpuMaxWatt`/`GpuMaxWatt` aus der Plugin-ini
@@ -136,6 +143,11 @@ sie kommen aus `userConfig.json`.
 
 Vor jedem Test den Nutzer fragen (laut, CPU-Last). Ab 90 °C bricht jedes Werkzeug den Schritt ab und stellt das Profil wieder her.
 
+- **Benchmark** (Dashboard-Knopf „▶ Benchmark“ oder Tray-Menü): Leerlauf → CPU → GPU → CPU+GPU → Abkühlen (~14 min) mit dem
+  aktiven Profil. CPU-Last über eigene Threads, GPU-Last über einen WebGL-Shader in einem Edge-Fenster. Grenzen in
+  `[Benchmark]` (`GrenzeCpu=95`, `GrenzeGpuHotspot=105`, `GrenzeVrm=105`, `LastSekunden=180`). Ergebnis
+  `%ProgramData%\PowerTray\benchmark.json` (Mittel der letzten Minute + Maximum je Phase, alle Temperaturen, Watt, RPM);
+  das vorherige landet in `benchmark-vorher.json` und erscheint im Dashboard als grauer Strich (Vorher/Nachher).
 - `tools\Measure-Cooling.ps1`: feste Lüfterstufen (CPU 30/60/100 %, Gehäuse 20/70 %) unter CPU-Last (halbe Threadzahl,
   ~Spielelast) → `%ProgramData%\PowerTray\messung.json`, im Dashboard als Balken. Ca. 22 min.
 - `tools\Test-Profile.ps1 -Profile Ausgewogen.json`: prüft ein erzeugtes Profil unter derselben Last (4 min).
@@ -164,7 +176,13 @@ Vor jedem Test den Nutzer fragen (laut, CPU-Last). Ab 90 °C bricht jedes Werkze
 ### 7. Abschluss prüfen
 
 - Mausrad über dem Tray-Icon: Energieplan (`powercfg /getactivescheme`) und FanControl-Konfiguration wechseln.
-- Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\PowerTray` existiert; in FanControl „Mit Windows starten“ aktiv.
+- Autostart: `schtasks /Query /TN PowerTray` findet die Aufgabe (Tray-Menü → Autostart zeigt PowerTray und FanControl);
+  in FanControl „Mit Windows starten“ aktiv (Aufgabe `FanControl`).
+- **Wichtig für Agenten in paketierten Apps (z. B. Claude Desktop):** Prozesse aus so einer App schreiben `%LOCALAPPDATA%`,
+  `%APPDATA%` und `HKCU` in einen privaten Container (`%LOCALAPPDATA%\Packages\<App>\LocalCache`). Eine von dort ausgeführte
+  Installation ist für Windows unsichtbar (kein Autostart, Startmenü zeigt ins Leere). Prüfen mit
+  `Get-CimInstance Win32_Process -Filter "Name='PowerTray.exe'"`: liegt `ExecutablePath` unter `\Packages\…\LocalCache\`, den
+  Nutzer `install.cmd` selbst aus dem Explorer starten lassen.
 - Unter Last (Spiel oder Stresstest) kurz prüfen, dass die Lüfter hochdrehen und die Temperaturen im grünen Bereich bleiben.
 
 ## Entwicklung
